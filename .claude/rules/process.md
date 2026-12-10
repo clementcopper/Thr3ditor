@@ -2,5 +2,8 @@
 
 Copied one-to-one from `LEARNINGS.md` § Process & Environment; the bullets there were already one-liners. New findings: bullet here **and** in `LEARNINGS.md`.
 
-- Phase 4: Daniel reviews each step individually before starting the next.
+- One package at a time: test it in the browser myself, report, Daniel approves commit and the next.
 - Brave browser: pointer-event hitbox issues with toolbar buttons. Works in Safari. Browser bug, not code.
+- Browser checks without Daniel: `scripts/probes/` (headless Brave, CDP input); usage in its README.
+- A fix is shown red then green: same probe on a `git worktree` of the previous commit and on the working tree.
+- Editor viewport starts maximized — the camera canvas lies behind it, pixel probes only see the editor.

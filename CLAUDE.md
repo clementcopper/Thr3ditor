@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `Project Details/PATTERNS.md` — UI/UX interaction patterns (gizmo, live display, port connections). Read before new features.
 - `Project Details/WVS-LAYOUT_2Layout.png`, `Project Details/rechtes panel zugeklappt.png` — layout reference screenshots.
 - `LEARNINGS.md` — project-specific learnings, grouped by topic. The same bullets live in `.claude/rules/*.md`, path-scoped, and load when you read a matching file. A non-obvious fix gets a bullet in **both** places.
-- `Sessions/` — session summaries (YYYY-MM-DD.md) written by `/pre-compact`. Read only the **newest** file; older ones are already folded into THR3DITOR-PLAN.md/CLAUDE.md.
+- `Sessions/` — `HANDOFF.md` (current state, overwritten by `/pre-clear`) and session summaries (YYYY-MM-DD.md). Read the handoff and only the **newest** summary; older ones are already folded into THR3DITOR-PLAN.md/CLAUDE.md.
 
 ## Commands
 ```bash
@@ -16,7 +16,8 @@ pnpm build    # tsc -b && vite build
 pnpm lint     # ESLint 9 flat config (eslint.config.js)
 pnpm preview  # serve dist/
 ```
-No test framework is installed — there are no unit tests. Verification happens by running the app.
+No test framework is installed — there are no unit tests. Verification happens by running the app:
+by hand, or with the headless-browser and compiler probes in `scripts/probes/` (usage in its README).
 
 ## Workflow Notes
 - Use `pnpm`, not `npm`

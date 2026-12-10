@@ -473,6 +473,7 @@ function ShaderMaterialObject({
     uniforms,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [mp.vertCode, mp.fragCode, uniforms])
+  useDisposeOnChange(mat)
 
   // Track latest mp via ref so useFrame always reads current float values
   // (avoids React render-cycle lag for per-frame animated uniforms)
@@ -551,6 +552,7 @@ function ShaderDisplacementWireframe({
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sg.vertexShader, depthTest])
+  useDisposeOnChange(mat)
 
   useEffect(() => {
     ;(mat.uniforms.uWireColor.value as THREE.Color).set(color)
@@ -614,6 +616,7 @@ function MeshShaderGraphMaterial({ sg }: { sg: NonNullable<CompiledMesh['shaderG
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sg.fragmentShader, sg.vertexShader])
+  useDisposeOnChange(mat)
 
   useEffect(() => {
     for (const [key, entry] of Object.entries(sg.uniforms)) {
@@ -774,6 +777,7 @@ function MeshPBRShaderGraphMaterial({
   useEffect(() => {
     if (matRef && 'current' in matRef) (matRef as React.MutableRefObject<THREE.MeshStandardMaterial | null>).current = mat
   }, [mat, matRef])
+  useDisposeOnChange(mat)
 
   // Update non-shader material props imperatively
   useEffect(() => {
@@ -885,6 +889,8 @@ function BackgroundShader({ bg }: { bg: CompiledBackgroundShader }) {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fragCode])
+  useDisposeOnChange(mat)
+  useDisposeOnChange(geo)
 
   // Live-update node uniform values when properties change (no shader recompile)
   useEffect(() => {
@@ -948,6 +954,25 @@ function BackgroundShader({ bg }: { bg: CompiledBackgroundShader }) {
       <primitive attach="material" object={mat} />
     </mesh>
   )
+}
+
+/** Frees a GPU resource created in `useMemo` when it is replaced or its component unmounts. R3F does not dispose `<primitive>` objects. */
+function useDisposeOnChange(resource: { dispose: () => void } | null | undefined) {
+  useEffect(() => () => { resource?.dispose() }, [resource])
+}
+
+/** Frees geometries, materials and their textures of a loaded model (a glTF scene taken off screen). */
+function disposeObject3D(root: THREE.Object3D) {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh
+    if (!mesh.isMesh) return
+    mesh.geometry?.dispose()
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (!m) continue
+      for (const value of Object.values(m)) if ((value as THREE.Texture | null)?.isTexture) (value as THREE.Texture).dispose()
+      m.dispose()
+    }
+  })
 }
 
 /** Identity of a data URL for an effect key without carrying megabytes: its length plus 512 characters sampled across it. */
@@ -1047,6 +1072,10 @@ function MeshObject({
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slotKey])
+  // Free the textures when the mesh is removed (a new slot set already frees the previous one above)
+  const loadedTexturesRef = useRef(loadedTextures)
+  useEffect(() => { loadedTexturesRef.current = loadedTextures }, [loadedTextures])
+  useEffect(() => () => { Object.values(loadedTexturesRef.current).forEach((t) => t.dispose()) }, [])
 
   const matRef = useRef<THREE.MeshStandardMaterial>(null)
   useEffect(() => { if (matRef.current) matRef.current.needsUpdate = true }, [loadedTextures])
@@ -2077,15 +2106,16 @@ function LiveEvaluator() {
         const val = evaluateFloatPort(sourceNode.id, edge.sourceHandle, nodes, edges, ctx, cache)
         if (val === undefined) continue
 
-        camChanged = true
+        // Only a value that differs is a change — a constant Number on a camera port
+        // used to push a new scene (and re-render both viewports) every frame
         switch (edge.targetHandle) {
-          case 'positionX': camPos[0] = val; break
-          case 'positionY': camPos[1] = val; break
-          case 'positionZ': camPos[2] = val; break
-          case 'rotationX': camRot[0] = val; break
-          case 'rotationY': camRot[1] = val; break
-          case 'rotationZ': camRot[2] = val; break
-          case 'fov': camFov = val; break
+          case 'positionX': if (camPos[0] !== val) { camPos[0] = val; camChanged = true } break
+          case 'positionY': if (camPos[1] !== val) { camPos[1] = val; camChanged = true } break
+          case 'positionZ': if (camPos[2] !== val) { camPos[2] = val; camChanged = true } break
+          case 'rotationX': if (camRot[0] !== val) { camRot[0] = val; camChanged = true } break
+          case 'rotationY': if (camRot[1] !== val) { camRot[1] = val; camChanged = true } break
+          case 'rotationZ': if (camRot[2] !== val) { camRot[2] = val; camChanged = true } break
+          case 'fov': if (camFov !== val) { camFov = val; camChanged = true } break
           case 'pathProgress':
             if (scene.camera!.pathNodeId && scene.camera!.pathProgress !== val) {
               newCamera = { ...(newCamera ?? scene.camera!), pathProgress: val }
@@ -2358,7 +2388,7 @@ function GltfObject({
     if (!groupRef.current) return
     if (!gltf.fileDataUrl) {
       // File cleared: take the previous model off screen
-      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); loadedRef.current = null }
+      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); disposeObject3D(loadedRef.current); loadedRef.current = null }
       return
     }
     let cancelled = false
@@ -2377,7 +2407,7 @@ function GltfObject({
     const loader = new GLTFLoader(manager)
     loader.load(gltf.fileDataUrl, (result) => {
       if (cancelled || !groupRef.current) return
-      if (loadedRef.current) groupRef.current.remove(loadedRef.current)
+      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); disposeObject3D(loadedRef.current) }
 
       // Compute raw bbox BEFORE adding to parent — keeps it in scene-local space
       result.scene.position.set(0, 0, 0)
@@ -2400,6 +2430,8 @@ function GltfObject({
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf.fileDataUrl])
+  // Free the model when the glTF node is removed
+  useEffect(() => () => { if (loadedRef.current) { disposeObject3D(loadedRef.current); loadedRef.current = null } }, [])
 
   // Re-center without reloading when mode or manual origin changes
   useEffect(() => {

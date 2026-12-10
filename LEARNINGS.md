@@ -79,6 +79,9 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Texture effect key carries the image (`dataUrlKey`), not only the node id — else a swapped image never reloads.
 - Custom GLSL `uTime` reads `animation-store.elapsed`, never the R3F clock (ignores pause and scrubber).
 - LiveEvaluator's early exit stays open for a Path behind Transform nodes — its position is set at runtime.
+- A material or geometry from `useMemo` mounted via `<primitive>` needs `useDisposeOnChange` — R3F never frees primitives.
+- LiveEvaluator sets `changed` only when a value differs — an unconditional flag re-rendered both viewports at 60 fps.
+- Mesh textures are disposed on unmount via `loadedTexturesRef`; a new slot set frees the previous one.
 
 ## Lights & Environment
 
@@ -115,6 +118,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - glTF Expand transparency: `MeshPhysicalMaterial.transmission > 0` → `transparent: true, opacity: 1 - transmission`.
 - Multi-file glTF Expand: `extraFiles` through node data → compiler → geometrySource → loadGltfGeometries manager.
 - GltfObject: a cleared file removes `loadedRef` from the group — the node stays compiled without a file.
+- A glTF scene taken off screen (replaced, cleared, unmounted) goes through `disposeObject3D`.
 
 ## Shader Graph & GLSL
 

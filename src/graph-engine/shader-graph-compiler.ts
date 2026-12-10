@@ -208,6 +208,26 @@ function colorToVec3(val: unknown): [number, number, number] {
 
 
 
+/** GLSL for a Shader Time node: `uTime * speed`, shaped by the node's mode. One source for fragment and vertex pass. */
+function shaderTimeLines(mode: number, i: number, speedExpr: string, outVar: string): string[] {
+  const t = `_st_t${i}`
+  const f = `_st_f${i}`
+  const lines = [`float ${t} = uTime * ${speedExpr};`]
+  let expr: string
+  switch (mode) {
+    case 1: expr = `fract(${t})`; break                                           // Sawtooth
+    case 2: expr = `sin(${t} * 6.28318) * 0.5 + 0.5`; break                       // Sine
+    case 3: expr = `step(0.5, fract(${t}))`; break                                // Square
+    case 4: expr = `abs(sin(${t} * 3.14159))`; break                              // Bounce
+    case 5: lines.push(`float ${f}=fract(${t});`); expr = `${f}*${f}`; break       // Ease-In
+    case 6: lines.push(`float ${f}=fract(${t});`); expr = `1.0-(1.0-${f})*(1.0-${f})`; break  // Ease-Out
+    case 7: lines.push(`float ${f}=fract(${t});`); expr = `${f}<0.5?2.0*${f}*${f}:1.0-2.0*(1.0-${f})*(1.0-${f})`; break  // Ease-In-Out
+    default: expr = t; break                                                      // Linear
+  }
+  lines.push(`float ${outVar} = ${expr};`)
+  return lines
+}
+
 export function compileShaderGraph(
   outputNodeId: string,
   nodes: GraphNode[],
@@ -325,22 +345,8 @@ export function compileShaderGraph(
       }
 
       case 'shader/time': {
-        const mode = Number(props.mode ?? 0)
         const speedU = makeFloatUniform(node, 'speed', i)
-        const t = `_st_t${i}`
-        bodyLines.push(`float ${t} = uTime * ${speedU};`)
-        let expr: string
-        switch (mode) {
-          case 1: expr = `fract(${t})`; break                                           // Sawtooth
-          case 2: expr = `sin(${t} * 6.28318) * 0.5 + 0.5`; break                     // Sine
-          case 3: expr = `step(0.5, fract(${t}))`; break                               // Square
-          case 4: expr = `abs(sin(${t} * 3.14159))`; break                             // Bounce
-          case 5: { const f=`_st_f${i}`; bodyLines.push(`float ${f}=fract(${t});`); expr=`${f}*${f}`; break }  // Ease-In
-          case 6: { const f=`_st_f${i}`; bodyLines.push(`float ${f}=fract(${t});`); expr=`1.0-(1.0-${f})*(1.0-${f})`; break }  // Ease-Out
-          case 7: { const f=`_st_f${i}`; bodyLines.push(`float ${f}=fract(${t});`); expr=`${f}<0.5?2.0*${f}*${f}:1.0-2.0*(1.0-${f})*(1.0-${f})`; break }  // Ease-In-Out
-          default: expr = t; break                                                      // Linear
-        }
-        bodyLines.push(`float ${outVar} = ${expr};`)
+        for (const l of shaderTimeLines(Number(props.mode ?? 0), i, speedU, outVar)) bodyLines.push(l)
         nodeVar.set(id, outVar)
         break
       }
@@ -925,8 +931,9 @@ export function compileShaderGraph(
           vBody.push(line); vBodyFunc.push(line); vBodyUvFunc.push(line); vVar.set(id, v); break
         }
         case 'shader/time': {
-          const line = `float ${v} = uTime * _u${i}_speed;`
-          vBody.push(line); vBodyFunc.push(line); vBodyUvFunc.push(line); vVar.set(id, v); break
+          // Same mode shaping as the fragment pass, or displacement drifts linearly under an oscillating colour
+          for (const l of shaderTimeLines(Number(props.mode ?? 0), i, `_u${i}_speed`, v)) { vBody.push(l); vBodyFunc.push(l); vBodyUvFunc.push(l) }
+          vVar.set(id, v); break
         }
         case 'shader/number': {
           const line = `float ${v} = _u${i}_value;`
@@ -985,6 +992,13 @@ export function compileShaderGraph(
           pushBevel(vBody, `_p3b_${i}`, p3Body)
           pushBevel(vBodyFunc, `_p3f_${i}`, p3Func)
           pushBevel(vBodyUvFunc, `_p3u_${i}`, p3UvFunc)
+          {
+            // Color output = grey of the value, as in the fragment pass
+            const cLine = `vec3 ${v}_c = vec3(${v});`
+            vBody.push(cLine); vBodyFunc.push(cLine); vBodyUvFunc.push(cLine)
+            vPortVar.set(`${id}:value`, v)
+            vPortVar.set(`${id}:color`, `${v}_c`)
+          }
           vVar.set(id, v); break
         }
         case 'shader/math': {
@@ -1185,6 +1199,14 @@ export function compileShaderGraph(
             }
           }
 
+          {
+            // Color output = mix(BG, FG, value), as in the fragment pass
+            const bgV = vResolve(id, 'colorBG') ?? `_u${i}_colorBG`
+            const fgV = vResolve(id, 'colorFG') ?? `_u${i}_colorFG`
+            const cLine = `vec3 ${v}_c = mix(${bgV}, ${fgV}, ${v});`
+            vBody.push(cLine); vBodyFunc.push(cLine); vBodyUvFunc.push(cLine)
+            vPortVar.set(`${id}:color`, `${v}_c`)
+          }
           vPortVar.set(`${id}:value`, v)
           vVar.set(id, v)
           break

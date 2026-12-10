@@ -78,6 +78,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Circle path `t=0` starts at +Z axis (π/2 offset in `evaluatePathPosition`).
 - Texture effect key carries the image (`dataUrlKey`), not only the node id — else a swapped image never reloads.
 - Custom GLSL `uTime` reads `animation-store.elapsed`, never the R3F clock (ignores pause and scrubber).
+- LiveEvaluator's early exit stays open for a Path behind Transform nodes — its position is set at runtime.
 
 ## Lights & Environment
 
@@ -88,6 +89,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `EnvironmentLoader` background: use `showEnvBgRef` (ref, not closure) to avoid stale value in cleanup.
 - `EnvironmentLoader` clears `scene.background` only while it is the env texture — `<color>` attaches before effects.
 - Light port names differ from compiled props (`areaWidth` → `width`): map via `LIGHT_PORT_TO_PROP` in LiveEvaluator.
+- Light target lookup covers `scene.meshes` and `scene.gltfObjects` — the Target picker offers both.
 
 ## Geometry
 
@@ -112,6 +114,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - glTF Expand: store `matrixWorld` (16 floats) in gltf-mesh node data → `geo.applyMatrix4()` on clone.
 - glTF Expand transparency: `MeshPhysicalMaterial.transmission > 0` → `transparent: true, opacity: 1 - transmission`.
 - Multi-file glTF Expand: `extraFiles` through node data → compiler → geometrySource → loadGltfGeometries manager.
+- GltfObject: a cleared file removes `loadedRef` from the group — the node stays compiled without a file.
 
 ## Shader Graph & GLSL
 
@@ -134,6 +137,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Texture Normal mode: input port named `source` (not `texture`) — avoids collision with output port name.
 - Texture Normal `source` port: always visible + auto-switch to mode=2 in onConnect.
 - Vertex pass: each node line goes into `vBody`, `vBodyFunc` and `vBodyUvFunc` — else PBR: undeclared identifier.
+- Vertex pass registers `:color` in `vPortVar` for Noise and Pattern — else a float lands under a vec3 name.
+- Shader Time modes: `shaderTimeLines()` is the one source for fragment and vertex pass.
 
 ## Properties Panel & CSS
 

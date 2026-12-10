@@ -1372,10 +1372,12 @@ function LightObject({
   light,
   isEditorView,
   meshes,
+  gltfObjects,
 }: {
   light: CompiledLight
   isEditorView: boolean
   meshes: import('../../types/node-graph').CompiledMesh[]
+  gltfObjects: CompiledGLTF[]
 }) {
   const lp = light.props
   const color = toThreeColor(lp.color)
@@ -1388,7 +1390,7 @@ function LightObject({
 
   // Resolve directional light target position
   const targetMesh = light.targetNodeId
-    ? meshes.find((m) => m.id === light.targetNodeId)
+    ? meshes.find((m) => m.id === light.targetNodeId) ?? gltfObjects.find((g) => g.id === light.targetNodeId)
     : undefined
   const targetPos: [number, number, number] = targetMesh?.transform.position ?? [0, 0, 0]
 
@@ -1819,6 +1821,8 @@ function LiveEvaluator() {
       (n) => n.type === 'time' || n.type === 'input' || n.type === 'math',
     )
     const hasPath = !!scene.camera?.pathNodeId || scene.lights.some((l) => l.pathNodeId)
+      // a Path behind Transform nodes gets its position below — without this it is drawn at the origin
+      || scene.paths.some((p) => (p.transformNodeIds ?? []).length > 0)
     if (!hasDynamic && !hasPath) {
       // Still update evaluator store for edge labels + color previews even when no dynamic nodes
       const now = performance.now()
@@ -2351,7 +2355,12 @@ function GltfObject({
 
   // Load GLB/GLTF only when fileDataUrl changes
   useEffect(() => {
-    if (!gltf.fileDataUrl || !groupRef.current) return
+    if (!groupRef.current) return
+    if (!gltf.fileDataUrl) {
+      // File cleared: take the previous model off screen
+      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); loadedRef.current = null }
+      return
+    }
     let cancelled = false
 
     const manager = new THREE.LoadingManager()
@@ -2698,7 +2707,7 @@ export function SceneRenderer({
         <PathObject key={p.id} path={p} />
       ))}
       {scene.lights.map((light) => (
-        <LightObject key={light.id} light={light} isEditorView={isEditorView} meshes={scene.meshes} />
+        <LightObject key={light.id} light={light} isEditorView={isEditorView} meshes={scene.meshes} gltfObjects={scene.gltfObjects} />
       ))}
       {scene.meshes.map((mesh) => (
         <MeshObject key={mesh.id} mesh={mesh} editorShading={editorShading} isEditorView={isEditorView} />

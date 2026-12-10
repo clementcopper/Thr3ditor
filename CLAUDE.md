@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `Project Details/THR3DITOR-PLAN.md` — architecture, layout, UI style, node roadmap, phase plan. Keep current.
 - `Project Details/PATTERNS.md` — UI/UX interaction patterns (gizmo, live display, port connections). Read before new features.
 - `Project Details/WVS-LAYOUT_2Layout.png`, `Project Details/rechtes panel zugeklappt.png` — layout reference screenshots.
-- `LEARNINGS.md` — project-specific learnings, grouped by topic. Append a bullet when a fix was non-obvious.
+- `LEARNINGS.md` — project-specific learnings, grouped by topic. The same bullets live in `.claude/rules/*.md`, path-scoped, and load when you read a matching file. A non-obvious fix gets a bullet in **both** places.
 - `Sessions/` — session summaries (YYYY-MM-DD.md) written by `/pre-compact`. Read only the **newest** file; older ones are already folded into THR3DITOR-PLAN.md/CLAUDE.md.
 
 ## Commands
@@ -24,7 +24,7 @@ No test framework is installed — there are no unit tests. Verification happens
 - Daniel communicates in German, tests live in the browser, reports visual bugs
 - **All UI text in the app must be English** — labels, options, button text, placeholders, everything
 - Daniel works on two computers — `CLAUDE.md` and `THR3DITOR-PLAN.md` are the cross-machine context sync
-- Keep CLAUDE.md <200 lines; learnings go to `LEARNINGS.md`, not here
+- Keep CLAUDE.md <200 lines; learnings go to `LEARNINGS.md` and the matching `.claude/rules/` file, not here
 - Don't make changes until 95% confident. Ask follow-up questions until that confidence is reached.
 
 ## Overview
@@ -97,7 +97,6 @@ src/
                                    # Viewport3D (editor view), CameraView, SceneExplorer
     graph/                         # NodeEditor (ReactFlow), NodeRenderer, NodePalette, DataEdge
     properties/PropertiesPanel.tsx # + controls/ (Slider, Color, ColorRamp, Select, Toggle, File, TextArea)
-    tool/controls/                 # SEPARATE, simplified control set — do not confuse with properties/controls
   utils/color.ts                   # RGB/HSL/OKLCH conversions
   utils/project.ts                 # save/load .3dtr JSON
   utils/download.ts, node-icons.tsx

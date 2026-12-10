@@ -113,7 +113,7 @@ Repo root also holds `3D Assets/` (test models) and `public/`.
 
 ## Current Status (2026-08-21)
 - Phase 1–5e complete ✅
-- **⚠️ Deferred bug:** Camera Look-Ahead bounces on rotated circle paths. 10+ fix attempts — see `Project Details/THR3DITOR-PLAN.md` Phase 5a.
+- Camera Look-Ahead bounce on rotated circle paths fixed (2026-12-10): path rotation order now matches Three's Euler 'XYZ'.
 - **Visual Shader Graph complete ✅**: shader/color (Color/Mix/Ramp), noise, math, domain warp, pattern/dots/lines; unlit + PBR displacement modes
 - **Phase 6 partial ✅**: Save/Load (`.3dtr` JSON, `utils/project.ts`), Undo/Redo (snapshot-based, Cmd+Z / Cmd+Shift+Z + toolbar)
 - **UI polish ✅**: origin indicator, Quad Torus, one Segments slider per geometry type, ortho damping fix, split SliderControl, ColorControl channel sliders

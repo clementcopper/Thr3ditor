@@ -213,8 +213,8 @@ Foundation, Properties Panel, Zeit/Math, Viewport/Gizmos/Layout.
 ### Phase 5a ✅ DONE
 Path Nodes, Camera/Light Path Constraints, Look-Ahead.
 
-**⚠️ Deferred Bug: Camera Look-Ahead Bounce auf rotierten Circle Paths**
-Root Cause vermutlich in `evaluatePathTangent` (finite difference) oder `applyEulerXYZ`. Nächster Ansatz: analytische Tangente statt finite difference.
+**Camera Look-Ahead Bounce auf rotierten Circle Paths — ✅ FIXED (2026-12-10)**
+Ursache: `applyEulerXYZ` drehte in umgekehrter Reihenfolge (Rz·Ry·Rx) als der gezeichnete Pfad und der Up-Vektor (Three-Euler 'XYZ' = Rx·Ry·Rz). Bei zwei oder mehr gedrehten Achsen fuhr die Kamera auf einem anders geneigten Kreis und rollte bis 44° pro Umlauf. Prüfung: `scripts/probes/lookahead-check.mjs`.
 
 ### Phase 5b ✅ DONE
 glTF Import Node, Null Object, Origin Control, Timeline Scrubber, Smooth Shading, HDR IBL, FileControl, ViewCube-Fix.
@@ -280,7 +280,6 @@ Ursache: tangent/bitangent-basierte finite differences hatten eine harte Diskont
 - **Displacement Geo-Dichte:** min. 5× Mesh-Kantenlänge < Noise-Feature-Größe. Sphere max 256 Segs, Icosphere max 256 Detail (~1.3M Tris).
 - **Cylinder/Capsule Cap-Rim UV-Seam:** Getrennte UV-Islands → Spalt bei Displacement. Nicht lösbar ohne Quad-Meshes.
 - **PBR Displacement Normals:** Finite-Diff-Normals bei hochfrequentem Voronoi noch nicht perfekt (prinzipielle Limitation bei scharfen Gradienten).
-- **Camera Look-Ahead Bounce:** Auf rotierten Circle Paths. Deferred.
 
 ---
 

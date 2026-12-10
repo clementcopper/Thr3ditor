@@ -40,6 +40,7 @@ then one `label=dir` per build.
 | `browser-color-mode-replace.mjs` | Math → Color R/G/B 0–255 mode: cable swap, undo, cable delete, Color node delete (args: repo, outdir, builds — no project) |
 | `browser-perf-measure.mjs` | measures only: noise texture with Time cable, allocations per frame, glTF cache (args: repo, project, outdir, scenarios `noise` `alloc` `gltf`) |
 | `browser-noise-worker.mjs` | noise map and noise normal map pixel-identical across builds, Time cable smoothness (`SHORT=1`: one 3 s case, no pictures) |
+| `lookahead-check.mjs` | Node only, no browser: Look-Ahead roll, step and distance to the drawn path on rotated circles/arcs (args: repo, builds) |
 | `browser-gpu-memory.mjs` | scene updates per second, shader programs, textures and geometries in GPU memory |
 | `browser-hidden-port-cables.mjs` | a mode switch removes the cables of hidden ports |
 | `browser-transform-chain.mjs` | two Translate nodes: animated value and gizmo drag |

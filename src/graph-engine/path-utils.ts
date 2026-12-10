@@ -2,7 +2,12 @@ import type { CompiledPath } from '../types/node-graph'
 
 const DEG2RAD = Math.PI / 180
 
-/** Applies an XYZ euler rotation (radians) to a point */
+/**
+ * Applies an XYZ euler rotation (radians) to a point, as Three.js's Euler 'XYZ' does (matrix Rx·Ry·Rz:
+ * the point turns about Z first, then Y, then X). The drawn path (PathObject's group rotation) and the
+ * Look-Ahead up vector use that order; the reverse order put the camera on a differently tilted circle
+ * whenever two or more axes were rotated, and it rolled up to 44° per orbit.
+ */
 function applyEulerXYZ(
   px: number, py: number, pz: number,
   rx: number, ry: number, rz: number,
@@ -10,18 +15,17 @@ function applyEulerXYZ(
   const cx = Math.cos(rx), sx = Math.sin(rx)
   const cy = Math.cos(ry), sy = Math.sin(ry)
   const cz = Math.cos(rz), sz = Math.sin(rz)
-  // Rx
-  const x1 = px
-  const y1 = py * cx - pz * sx
-  const z1 = py * sx + pz * cx
+  // Rz
+  const x1 = px * cz - py * sz
+  const y1 = px * sz + py * cz
+  const z1 = pz
   // Ry
   const x2 = x1 * cy + z1 * sy
-  const y2 = y1
   const z2 = -x1 * sy + z1 * cy
-  // Rz
-  const x3 = x2 * cz - y2 * sz
-  const y3 = x2 * sz + y2 * cz
-  return [x3, y3, z2]
+  // Rx
+  const y3 = y1 * cx - z2 * sx
+  const z3 = y1 * sx + z2 * cx
+  return [x2, y3, z3]
 }
 
 /**

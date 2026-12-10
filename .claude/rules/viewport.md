@@ -29,7 +29,7 @@ Copied one-to-one from `LEARNINGS.md` § Viewport, Camera & Gizmos; the bullets 
 - CameraView uses raw THREE.PerspectiveCamera (no drei) — all state set imperatively in useFrame.
 - R3F PerspectiveCamera `rotation` prop overrides quaternion from useFrame — new array ref re-applies every render.
 - Three.js `cam.quaternion._onChangeCallback` corrupts multi-step quaternion ops — use scratch quaternion + copy.
-- Camera Look-Ahead bounces on rotated circles: 10+ attempts failed — see THR3DITOR-PLAN.md Phase 5a. Deferred.
+- Path rotation is Three's Euler 'XYZ' (matrix Rx·Ry·Rz) everywhere: `applyEulerXYZ`, PathObject, Look-Ahead up. The reverse order made Look-Ahead roll up to 44° on multi-axis rotated circles; `lookahead-check.mjs`.
 - Look-ahead only in Free mode (mode=0) — Target mode always uses lookAt to target mesh.
 - Live evaluator must NOT compute euler for pathLookAhead — only CameraPathLookAhead handles orientation.
 - Circle path: DO NOT clamp pathProgress — `evaluatePathPosition` wraps via `((t % 1) + 1) % 1`.

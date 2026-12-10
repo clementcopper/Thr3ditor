@@ -38,6 +38,8 @@ then one `label=dir` per build.
 | `browser-viewport-fixes.mjs` | texture swap, Area Light ports, slider Escape, Pattern sliders, env background, GLSL time |
 | `browser-shader-gltf-path.mjs` | colour outputs in displacement, Shader Time modes, light → glTF target, path position, glTF clear |
 | `browser-color-mode-replace.mjs` | Math → Color R/G/B 0–255 mode: cable swap, undo, cable delete, Color node delete (args: repo, outdir, builds — no project) |
+| `browser-perf-measure.mjs` | measures only: noise texture with Time cable, allocations per frame, glTF cache (args: repo, project, outdir, scenarios `noise` `alloc` `gltf`) |
+| `browser-noise-worker.mjs` | noise map and noise normal map pixel-identical across builds, Time cable smoothness (`SHORT=1`: one 3 s case, no pictures) |
 | `browser-gpu-memory.mjs` | scene updates per second, shader programs, textures and geometries in GPU memory |
 | `browser-hidden-port-cables.mjs` | a mode switch removes the cables of hidden ports |
 | `browser-transform-chain.mjs` | two Translate nodes: animated value and gizmo drag |

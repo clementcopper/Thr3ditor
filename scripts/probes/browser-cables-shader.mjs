@@ -78,7 +78,7 @@ try {
     const vitePort = 5190 + n++
     const R = (results[label] = {})
     log(`== ${label}: starting dev server for ${dir}`)
-    server = await createServer({ root: dir, configFile: join(dir, 'vite.config.ts'), logLevel: 'error', server: { port: vitePort, strictPort: true, hmr: false, fs: { strict: false } } })
+    server = await createServer({ root: dir, configFile: join(dir, 'vite.config.ts'), logLevel: 'error', server: { host: '127.0.0.1', port: vitePort, strictPort: true, hmr: false, fs: { strict: false } } })
     await server.listen()
     consoleLog = []
     await send('Page.navigate', { url: `http://127.0.0.1:${vitePort}/` })

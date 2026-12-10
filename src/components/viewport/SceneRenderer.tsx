@@ -313,6 +313,8 @@ import { evaluateFloatPort, evaluateColorPort, type EvalContext } from '../../gr
 import { getNodeDef } from '../../graph-engine/node-registry'
 import { useEvaluatorStore } from '../../store/evaluator-store'
 import { evaluatePathPosition } from '../../graph-engine/path-utils'
+import { heightToNormalPixels } from '../../utils/noise-texture'
+import { useNoiseTextures, type NoiseSlot } from './useNoiseTextures'
 import type { CompiledMesh, CompiledGLTF, CompiledLight, CompiledCamera, CompiledPath, CompiledBackgroundShader } from '../../types/node-graph'
 
 function toThreeColor(color?: unknown): string {
@@ -331,87 +333,13 @@ type TextureSlot = {
   normalSourceNodeId?: string
 }
 
-function generateNoiseCanvas(noiseProps: Record<string, unknown>): HTMLCanvasElement {
-  const resolution = Math.round((noiseProps.resolution as number) ?? 256)
-  const scale = (noiseProps.scale as number) ?? 4
-  const detail = Math.max(1, Math.round((noiseProps.detail as number) ?? 4))
-  const roughness = (noiseProps.roughness as number) ?? 0.5
-  const noiseType = (noiseProps.noiseType as number) ?? 0
-  // Snap scale to nearest integer — noise must tile exactly at the boundary for RepeatWrapping to work.
-  const tileX = Math.max(1, Math.round(scale))
-  const tileY = tileX
-  const canvas = document.createElement('canvas')
-  canvas.width = resolution; canvas.height = resolution
-  const ctx = canvas.getContext('2d')!
-  const imageData = ctx.createImageData(resolution, resolution)
-  function hash(x: number, y: number) { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123; return n - Math.floor(n) }
-  // Tile only in X: wrap x lattice at period tx, leave y as-is
-  // Tile in both X and Y — wrap lattice at tile period per octave
-  function hashT(x: number, y: number, tx: number, ty: number) {
-    return hash(((x % tx) + tx) % tx, ((y % ty) + ty) % ty)
-  }
-  function valueNoise(px: number, py: number, tx: number, ty: number) {
-    const ix = Math.floor(px), iy = Math.floor(py), fx = px - ix, fy = py - iy
-    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy)
-    return hashT(ix,iy,tx,ty)*(1-ux)*(1-uy)+hashT(ix+1,iy,tx,ty)*ux*(1-uy)+hashT(ix,iy+1,tx,ty)*(1-ux)*uy+hashT(ix+1,iy+1,tx,ty)*ux*uy
-  }
-  function noiseFbm(px: number, py: number) {
-    let val=0,amp=1,freq=1,max=0
-    for(let i=0;i<detail;i++){val+=valueNoise(px*freq,py*freq,tileX*freq,tileY*freq)*amp;max+=amp;amp*=roughness;freq*=2}
-    return val/max
-  }
-  function ridgedFbm(px: number, py: number) {
-    let val=0,amp=1,freq=1,max=0,prev=1
-    for(let i=0;i<detail;i++){const n=1-Math.abs(valueNoise(px*freq,py*freq,tileX*freq,tileY*freq)*2-1);val+=n*n*amp*prev;prev=n*n;max+=amp;amp*=roughness;freq*=2}
-    return max>0?val/max:0
-  }
-  function voronoiFbm(px: number, py: number) {
-    let val=0,amp=1,freq=1,max=0
-    for(let i=0;i<detail;i++){
-      const tx=tileX*freq,ty=tileY*freq
-      const gx=Math.floor(px*freq),gy=Math.floor(py*freq);let md=1e9
-      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-        const cx=((gx+dx)%tx+tx)%tx,cy=((gy+dy)%ty+ty)%ty
-        const ox=hash(cx+0.5,cy),oy=hash(cx,cy+0.5)
-        const nx=gx+dx+ox-px*freq,ny=gy+dy+oy-py*freq
-        const d=Math.sqrt(nx*nx+ny*ny);if(d<md)md=d
-      }
-      val+=Math.min(1,md)*amp;max+=amp;amp*=roughness;freq*=2
-    }
-    return max>0?val/max:0
-  }
-  const fn = noiseType===2?voronoiFbm:noiseType===1?ridgedFbm:noiseFbm
-  // Sample using tileX/tileY so canvas covers exactly one tile period — RepeatWrapping then seals the seam
-  for(let j=0;j<resolution;j++)for(let i=0;i<resolution;i++){const v=Math.round(fn((i/resolution)*tileX,(j/resolution)*tileY)*255),idx=(j*resolution+i)*4;imageData.data[idx]=v;imageData.data[idx+1]=v;imageData.data[idx+2]=v;imageData.data[idx+3]=255}
-  ctx.putImageData(imageData,0,0)
-  return canvas
-}
-
-
 /** Derive a normal map from a height map canvas using Sobel gradient. */
 function canvasToNormalMap(src: HTMLCanvasElement, strength: number = 3): THREE.CanvasTexture {
   const w = src.width, h = src.height
   const srcData = src.getContext('2d')!.getImageData(0, 0, w, h).data
   const dst = document.createElement('canvas')
   dst.width = w; dst.height = h
-  const dstCtx = dst.getContext('2d')!
-  const out = dstCtx.createImageData(w, h)
-  const get = (x: number, y: number) => srcData[(((y % h) + h) % h * w + ((x % w) + w) % w) * 4] / 255
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      // Sobel 3×3
-      const dx = (get(x+1,y-1) + 2*get(x+1,y) + get(x+1,y+1)) - (get(x-1,y-1) + 2*get(x-1,y) + get(x-1,y+1))
-      const dy = (get(x-1,y+1) + 2*get(x,y+1) + get(x+1,y+1)) - (get(x-1,y-1) + 2*get(x,y-1) + get(x+1,y-1))
-      const nx = -dx * strength, ny = -dy * strength, nz = 1
-      const len = Math.sqrt(nx*nx + ny*ny + nz*nz)
-      const i = (y * w + x) * 4
-      out.data[i]   = Math.round((nx/len * 0.5 + 0.5) * 255)
-      out.data[i+1] = Math.round((ny/len * 0.5 + 0.5) * 255)
-      out.data[i+2] = Math.round((nz/len * 0.5 + 0.5) * 255)
-      out.data[i+3] = 255
-    }
-  }
-  dstCtx.putImageData(out, 0, 0)
+  dst.getContext('2d')!.putImageData(new ImageData(heightToNormalPixels(srcData, w, h, strength), w, h), 0, 0)
   const tex = new THREE.CanvasTexture(dst)
   tex.colorSpace = THREE.LinearSRGBColorSpace
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
@@ -1004,27 +932,33 @@ function MeshObject({
   // Load / generate all texture slots generically
   const textureSlots = (mp.textureSlots ?? {}) as Record<string, TextureSlot>
   const COLOR_SLOTS = new Set(['map', 'emissiveMap'])
+  // Noise slots (direct, or as the source of a normal map) are generated in a worker: a Time cable
+  // on a noise parameter changes them every frame, 130–450 ms each on the main thread
+  const isNoiseSlot = (v: TextureSlot) => !!(v.noiseProps || v.normalFrom?.noiseProps)
+  const noiseSlots: Record<string, NoiseSlot> = {}
+  for (const [k, v] of Object.entries(textureSlots)) {
+    if (v.noiseProps) noiseSlots[k] = { props: v.noiseProps, colorSpace: COLOR_SLOTS.has(k) ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace }
+    else if (v.normalFrom?.noiseProps) noiseSlots[k] = { props: v.normalFrom.noiseProps, normalStrength: v.normalStrength ?? 3, colorSpace: THREE.LinearSRGBColorSpace }
+  }
+  const noiseTextures = useNoiseTextures(noiseSlots)
   const slotKey = Object.entries(textureSlots)
+    .filter(([, v]) => !isNoiseSlot(v))
     .map(([k, v]) => {
       if (v.normalFrom) {
-        const src = v.normalFrom.dataUrl
-          ? `img:${dataUrlKey(v.normalFrom.dataUrl)}`
-          : v.normalFrom.noiseProps
-            ? `n:${v.normalFrom.noiseProps.noiseType}:${v.normalFrom.noiseProps.scale}:${v.normalFrom.noiseProps.detail}:${v.normalFrom.noiseProps.roughness}:${v.normalFrom.noiseProps.resolution}`
-            : 'empty'
+        const src = v.normalFrom.dataUrl ? `img:${dataUrlKey(v.normalFrom.dataUrl)}` : 'empty'
         return `${k}:normal:${src}:s${v.normalStrength ?? 3}`
       }
       if (v.dataUrl) return `${k}:img:${v.nodeId}:${dataUrlKey(v.dataUrl)}:${v.flipY === false ? 'noflip' : 'flip'}`
-      if (v.noiseProps) return `${k}:n:${v.noiseProps.noiseType}:${v.noiseProps.scale}:${v.noiseProps.detail}:${v.noiseProps.roughness}:${v.noiseProps.resolution}`
       return `${k}:${v.nodeId}`
     })
     .sort().join('|')
-  const [loadedTextures, setLoadedTextures] = useState<Record<string, THREE.Texture>>({})
+  const [imageTextures, setImageTextures] = useState<Record<string, THREE.Texture>>({})
   useEffect(() => {
     const result: Record<string, THREE.Texture> = {}
     const imageLoads: Promise<void>[] = []
     let cancelled = false
     for (const [slot, data] of Object.entries(textureSlots)) {
+      if (isNoiseSlot(data)) continue
       if (data.normalFrom) {
         // texture/normal node: generate/load source canvas then convert to normal map
         const strength = data.normalStrength ?? 3
@@ -1040,9 +974,6 @@ function MeshObject({
               resolve()
             })
           }))
-        } else if (data.normalFrom.noiseProps) {
-          const noiseCanvas = generateNoiseCanvas(data.normalFrom.noiseProps)
-          result[slot] = canvasToNormalMap(noiseCanvas, strength)
         }
       } else if (data.dataUrl) {
         imageLoads.push(new Promise<void>((resolve) => {
@@ -1056,26 +987,22 @@ function MeshObject({
             resolve()
           })
         }))
-      } else if (data.noiseProps) {
-        const noiseCanvas = generateNoiseCanvas(data.noiseProps)
-        const tex = new THREE.CanvasTexture(noiseCanvas)
-        tex.colorSpace = COLOR_SLOTS.has(slot) ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-        result[slot] = tex
       }
     }
     const apply = () => {
       if (cancelled) { Object.values(result).forEach(t => t.dispose()); return }
-      setLoadedTextures(prev => { Object.values(prev).forEach(t => t.dispose()); return result })
+      setImageTextures(prev => { Object.values(prev).forEach(t => t.dispose()); return result })
     }
     if (imageLoads.length > 0) Promise.all(imageLoads).then(apply); else apply()
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slotKey])
-  // Free the textures when the mesh is removed (a new slot set already frees the previous one above)
-  const loadedTexturesRef = useRef(loadedTextures)
-  useEffect(() => { loadedTexturesRef.current = loadedTextures }, [loadedTextures])
-  useEffect(() => () => { Object.values(loadedTexturesRef.current).forEach((t) => t.dispose()) }, [])
+  // Free the textures when the mesh is removed (a new slot set already frees the previous one above;
+  // useNoiseTextures frees its own)
+  const imageTexturesRef = useRef(imageTextures)
+  useEffect(() => { imageTexturesRef.current = imageTextures }, [imageTextures])
+  useEffect(() => () => { Object.values(imageTexturesRef.current).forEach((t) => t.dispose()) }, [])
+  const loadedTextures = useMemo(() => ({ ...imageTextures, ...noiseTextures }), [imageTextures, noiseTextures])
 
   const matRef = useRef<THREE.MeshStandardMaterial>(null)
   useEffect(() => { if (matRef.current) matRef.current.needsUpdate = true }, [loadedTextures])

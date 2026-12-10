@@ -37,6 +37,7 @@ then one `label=dir` per build.
 | `browser-undo.mjs` | delete node, palette Mesh, gizmo drags, typing, ramp drag, empty step, open project |
 | `browser-viewport-fixes.mjs` | texture swap, Area Light ports, slider Escape, Pattern sliders, env background, GLSL time |
 | `browser-shader-gltf-path.mjs` | colour outputs in displacement, Shader Time modes, light → glTF target, path position, glTF clear |
+| `browser-color-mode-replace.mjs` | Math → Color R/G/B 0–255 mode: cable swap, undo, cable delete (args: repo, outdir, builds — no project) |
 | `browser-gpu-memory.mjs` | scene updates per second, shader programs, textures and geometries in GPU memory |
 | `browser-hidden-port-cables.mjs` | a mode switch removes the cables of hidden ports |
 | `browser-transform-chain.mjs` | two Translate nodes: animated value and gizmo drag |

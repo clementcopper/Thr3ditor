@@ -26,6 +26,25 @@ import type { GraphNode, GraphEdge } from '../../types/node-graph'
 type ContextMenu = { screen: { x: number; y: number }; flow: { x: number; y: number } }
 type SelectionBox = { x: number; y: number; w: number; h: number }
 
+const COLOR_RGB_HANDLES = new Set(['r', 'g', 'b'])
+
+/**
+ * A Math node on a Color R/G/B input runs in 0–255 mode. When its cable goes (deleted or replaced
+ * by another cable), returns the Math node's id if no other R/G/B cable of it remains, else null.
+ */
+function releaseColorMode(removed: GraphEdge, remaining: GraphEdge[], nodes: GraphNode[]): string | null {
+  if (!COLOR_RGB_HANDLES.has(removed.targetHandle ?? '')) return null
+  const targetType = nodes.find((n) => n.id === removed.target)?.type
+  const sourceType = nodes.find((n) => n.id === removed.source)?.type
+  if (!sourceType) return null
+  if (targetType === 'color' ? sourceType !== 'math' : targetType === 'shader/color' ? sourceType !== 'shader/math' : true) return null
+  const stillOnColor = remaining.some(
+    (e) => e.source === removed.source && COLOR_RGB_HANDLES.has(e.targetHandle ?? '') &&
+      nodes.find((n) => n.id === e.target)?.type === targetType,
+  )
+  return stillOnColor ? null : removed.source
+}
+
 /** Fits the view once after nodes are fully initialized. */
 function FitViewOnInit() {
   const { fitView } = useReactFlow()
@@ -175,8 +194,6 @@ export function NodeEditor() {
     [nodes, setNodes, snapshotRemoval],
   )
 
-  const COLOR_RGB_HANDLES = new Set(['r', 'g', 'b'])
-
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
       if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
@@ -184,21 +201,9 @@ export function NodeEditor() {
       for (const c of changes) {
         if (c.type !== 'remove') continue
         const edge = edges.find((e) => e.id === c.id)
-        if (!edge || !COLOR_RGB_HANDLES.has(edge.targetHandle ?? '')) continue
-        const targetNode = nodes.find((n) => n.id === edge.target)
-        const sourceNode = nodes.find((n) => n.id === edge.source)
-        if (!sourceNode) continue
-        const isColorTarget = targetNode?.type === 'color'
-        const isShaderColorTarget = targetNode?.type === 'shader/color'
-        if (!isColorTarget && !isShaderColorTarget) continue
-        if (isColorTarget && sourceNode.type !== 'math') continue
-        if (isShaderColorTarget && sourceNode.type !== 'shader/math') continue
-        const remainingColorEdges = edges.filter(
-          (e) => e.id !== edge.id && e.source === edge.source &&
-            COLOR_RGB_HANDLES.has(e.targetHandle ?? '') &&
-            nodes.find((n) => n.id === e.target)?.type === (isColorTarget ? 'color' : 'shader/color'),
-        )
-        if (remainingColorEdges.length === 0) updateNodeData(sourceNode.id, { colorMode: false })
+        if (!edge) continue
+        const release = releaseColorMode(edge, edges.filter((e) => e.id !== edge.id), nodes)
+        if (release) updateNodeData(release, { colorMode: false })
       }
       const updated = applyEdgeChanges<Edge>(changes, edges) as GraphEdge[]
       setEdges(updated)
@@ -249,13 +254,20 @@ export function NodeEditor() {
         }
       }
       // A single-cable input swaps its old cable for the new one (Scene Output mesh/light keep all)
-      setEdges(connectEdge(useGraphStore.getState().edges, {
+      const before = useGraphStore.getState().edges
+      const next = connectEdge(before, {
         id: `e-${connection.source}-${connection.sourceHandle}-${connection.target}-${connection.targetHandle}`,
         source: connection.source!,
         sourceHandle: connection.sourceHandle!,
         target: connection.target!,
         targetHandle: connection.targetHandle!,
-      }, targetType))
+      }, targetType)
+      // A Math node whose Color R/G/B cable was swapped out leaves 0–255 mode, as on delete
+      for (const dropped of before.filter((e) => !next.includes(e))) {
+        const release = releaseColorMode(dropped, next, useGraphStore.getState().nodes)
+        if (release) updateNodeData(release, { colorMode: false })
+      }
+      setEdges(next)
     },
     [setEdges, snapshot, isValidConnection, nodes, updateNodeData],
   )

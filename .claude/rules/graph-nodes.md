@@ -30,6 +30,7 @@ Copied one-to-one from `LEARNINGS.md` § Graph & Nodes (ReactFlow); the bullets 
 - `linkedPath: true` shows real world position (`evaluatePathPosition` result), NOT the Transform offset.
 - Scale on Transform hidden when path port connected (`visibleWhenPortDisconnected: 'path'` on option).
 - Loops are refused in `isValidConnection` (`createsCycle`) — compiler and evaluator recurse without a visited set.
+- Node delete = edge removes, then node removes, same tick: `onNodesChange` reads `useGraphStore.getState().nodes`, or the render's copy overwrites what `onEdgesChange` just wrote (colorMode reset); edge removes of one batch count as gone together.
 - One cable per input; only `mesh`/`light` inputs collect many — `connectEdge` in `type-system.ts`.
 - `visibleWhen` `equal` and `notEqual` both compare loosely — select values arrive as `'0'` or `0`.
 - A port hidden by a property change loses its cables: `portsHiddenByChange` in `PropertiesPanel.handleChange`.

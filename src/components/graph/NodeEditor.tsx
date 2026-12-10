@@ -188,21 +188,23 @@ export function NodeEditor() {
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
       if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
-      const updated = applyNodeChanges<Node>(changes, nodes) as GraphNode[]
+      // Live store, not the render's `nodes`: deleting a node first removes its cables, and that
+      // handler's updateNodeData (colorMode reset) must not be overwritten by a stale copy
+      const updated = applyNodeChanges<Node>(changes, useGraphStore.getState().nodes) as GraphNode[]
       setNodes(updated)
     },
-    [nodes, setNodes, snapshotRemoval],
+    [setNodes, snapshotRemoval],
   )
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
       if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
       // When a Math→Color.r/g/b edge is removed, clear colorMode if no other Color connections remain
-      for (const c of changes) {
-        if (c.type !== 'remove') continue
-        const edge = edges.find((e) => e.id === c.id)
-        if (!edge) continue
-        const release = releaseColorMode(edge, edges.filter((e) => e.id !== edge.id), nodes)
+      // (all cables removed in this batch count as gone: deleting a node takes its R, G and B at once)
+      const removedIds = new Set(changes.flatMap((c) => (c.type === 'remove' ? [c.id] : [])))
+      const remaining = edges.filter((e) => !removedIds.has(e.id))
+      for (const edge of edges.filter((e) => removedIds.has(e.id))) {
+        const release = releaseColorMode(edge, remaining, nodes)
         if (release) updateNodeData(release, { colorMode: false })
       }
       const updated = applyEdgeChanges<Edge>(changes, edges) as GraphEdge[]

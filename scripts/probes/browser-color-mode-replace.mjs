@@ -1,5 +1,5 @@
 // A Math node on a Color R/G/B input runs in 0–255 mode (data.colorMode). When another cable replaces
-// its cable, it must leave that mode, as it does when the cable is deleted. Real mouse drags in
+// its cable, it must leave that mode, as it does when the cable or the Color node is deleted. Real mouse drags in
 // headless Brave over CDP; both pairs: math → color and shader/math → shader/color.
 // usage: node browser-color-mode-replace.mjs <repo-root> <outdir> <label=dir> [<label=dir> ...]
 // exit 0 = every build passed every step, 1 = a step failed, 2 = probe error
@@ -140,7 +140,10 @@ try {
     await key('Backspace', 'Backspace', 8)
     await sleep(450)
     await check('delete cable A -> C.r', await state('A', 'B', 'C'), { A: false, B: true, r: '', g: 'B' })
-    // Info only (not part of pass/fail): deleting the Color node itself
+    // Node delete: A on r and b, B on g; deleting Color node C takes all three cables at once
+    await drag('A', 'value', 'C', 'r')
+    await drag('A', 'value', 'C', 'b')
+    await check('A on C.r and C.b, B on C.g', await state('A', 'B', 'C'), { A: true, B: true, r: 'A', g: 'B' })
     const hdr = await evaluate(`(() => { const r = document.querySelector('.react-flow__node[data-id="C"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 10 } })()`)
     await mouse('mouseMoved', hdr.x, hdr.y, { buttons: 0 }); await mouse('mousePressed', hdr.x, hdr.y); await mouse('mouseReleased', hdr.x, hdr.y)
     await sleep(300)
@@ -148,8 +151,7 @@ try {
     await sleep(450)
     const del = await state('A', 'B', 'C')
     const cGone = await evaluate(`(async () => { const { useGraphStore } = await import('/src/store/graph-store.ts'); return !useGraphStore.getState().nodes.some((n) => n.id === 'C') })()`)
-    R.nodeDelete = { ...del, cGone }
-    log(`${label} INFO  delete Color node C: ${JSON.stringify(R.nodeDelete)} (B still in 0–255 mode = known gap)`)
+    await check('delete Color node C', { ...del, cGone }, { cGone: true, A: false, B: false })
     R.errors = consoleLog.slice(0, 6)
     if (R.errors.length) log(`${label} console errors:`, R.errors)
 

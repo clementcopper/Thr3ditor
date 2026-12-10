@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useEditorStore } from '../../store/editor-store'
 import { useGraphStore } from '../../store/graph-store'
@@ -8,7 +9,11 @@ import { SliderControl } from './controls/SliderControl'
 import { ColorControl } from './controls/ColorControl'
 import { ToggleControl } from './controls/ToggleControl'
 import { SelectControl } from './controls/SelectControl'
-import type { PropertyDef } from '../../types/properties'
+import { FileControl } from './controls/FileControl'
+import { TextAreaControl } from './controls/TextAreaControl'
+import { ColorRampControl } from './controls/ColorRampControl'
+import { expandGLTFToNodes } from '../../graph-engine/gltf-expand'
+import type { PropertyDef, ColorRampStop } from '../../types/properties'
 
 function NodeRefControl({
   prop,
@@ -24,34 +29,43 @@ function NodeRefControl({
     (prop.categories ?? []).includes(getNodeDef(n.type)?.category as string)
   )
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-[10px] text-text-muted shrink-0 w-20">{prop.label}</span>
-      <select
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value)}
-        className="flex-1 text-[10px] bg-bg-elevated text-text-primary px-2 py-1 border border-border-default focus:outline-none focus:border-accent"
-        style={{ borderRadius: 0 }}
-      >
-        <option value="">— None —</option>
-        {options.map((n) => (
-          <option key={n.id} value={n.id}>
-            {(n.data.label as string) || n.type}
-          </option>
-        ))}
-      </select>
+    <div className="flex flex-col gap-1">
+      <span className="text-xs font-semibold text-text-secondary">{prop.label}</span>
+      <div className="relative">
+        <select
+          value={value ?? ''}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full appearance-none text-xs bg-surface-base text-text-primary px-2 pr-7 h-7 border border-border-default hover:bg-surface-panel focus:outline-none focus:border-accent cursor-pointer transition-colors"
+        >
+          <option value="">— None —</option>
+          {options.map((n) => (
+            <option key={n.id} value={n.id}>
+              {(n.data.label as string) || n.type}
+            </option>
+          ))}
+        </select>
+        <div className="absolute right-2 top-0 bottom-0 flex items-center pointer-events-none">
+          <span className="text-text-muted text-[10px]">▾</span>
+        </div>
+      </div>
     </div>
   )
 }
 
 export function PropertiesPanel() {
   const selectedId = useEditorStore((s) => s.selectedNodeId)
-  const node = useGraphStore((s) => s.nodes.find((n) => n.id === selectedId))
+  const allNodes = useGraphStore((s) => s.nodes)
+  const node = allNodes.find((n) => n.id === selectedId)
   const connectedEdges = useGraphStore(
     useShallow((s) => s.edges.filter((e) => e.target === selectedId))
   )
   const connectedInputPorts = new Set(connectedEdges.map((e) => e.targetHandle))
   const updateNodeData = useGraphStore((s) => s.updateNodeData)
+  const snapshot = () => useGraphStore.getState().snapshot()
   const evalValues = useEvaluatorStore((s) => s.values)
+  const colorValues = useEvaluatorStore((s) => s.colorValues)
+  const [isExpanding, setIsExpanding] = useState(false)
+  const [expandError, setExpandError] = useState<string | null>(null)
 
   if (!node) {
     return (
@@ -76,7 +90,8 @@ export function PropertiesPanel() {
     return val !== undefined ? val : prop.default
   }
 
-  const handleChange = (uniform: string, value: unknown) => {
+  const handleChange = (uniform: string, value: unknown, withSnapshot = false) => {
+    if (withSnapshot) snapshot()
     updateNodeData(node.id, { [uniform]: value })
   }
 
@@ -98,6 +113,70 @@ export function PropertiesPanel() {
 
       {/* Properties */}
       <div className="p-4 flex flex-col gap-3">
+
+        {/* glTF Import: Expand to Graph action */}
+        {node.type === 'object/gltf' && typeof node.data.glbFile === 'object' && node.data.glbFile && (
+          <div className="flex flex-col gap-1.5">
+            <button
+              disabled={isExpanding}
+              onClick={async () => {
+                if (!window.confirm('Expand to Graph replaces this node with individual mesh/material/texture nodes. This cannot be undone. Continue?')) return
+                setIsExpanding(true)
+                setExpandError(null)
+                try {
+                  const gs = useGraphStore.getState()
+                  const result = await expandGLTFToNodes(node, gs.nodes)
+                  gs.setNodes([
+                    ...gs.nodes.filter((n) => n.id !== result.nodeToRemove),
+                    ...result.nodesToAdd,
+                  ])
+                  gs.setEdges([
+                    ...gs.edges.filter((e) => e.source !== result.nodeToRemove && e.target !== result.nodeToRemove),
+                    ...result.edgesToAdd,
+                  ])
+                } catch (err) {
+                  setExpandError(err instanceof Error ? err.message : 'Expand failed')
+                } finally {
+                  setIsExpanding(false)
+                }
+              }}
+              className="w-full h-7 text-xs font-semibold bg-accent/20 hover:bg-accent/30 text-accent border border-accent/40 hover:border-accent/60 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {isExpanding ? 'Expanding…' : 'Expand to Graph'}
+            </button>
+            {expandError && (
+              <span className="text-[10px] text-red-400">{expandError}</span>
+            )}
+          </div>
+        )}
+
+        {/* Mix node: show connected input colors as read-only swatches */}
+        {node.type === 'color/mix' && (() => {
+          const toRgb = (c: [number,number,number,number]) =>
+            `rgb(${Math.round(c[0]*255)},${Math.round(c[1]*255)},${Math.round(c[2]*255)})`
+          const aEdge = connectedEdges.find((e) => e.targetHandle === 'colorA')
+          const bEdge = connectedEdges.find((e) => e.targetHandle === 'colorB')
+          if (!aEdge && !bEdge) return null
+          const colorA = aEdge ? colorValues.get(`${aEdge.source}:${aEdge.sourceHandle}`) : undefined
+          const colorB = bEdge ? colorValues.get(`${bEdge.source}:${bEdge.sourceHandle}`) : undefined
+          return (
+            <div className="flex flex-col gap-1.5">
+              {colorA && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-text-secondary">A</span>
+                  <div className="h-7 border border-border-default" style={{ background: toRgb(colorA) }} />
+                </div>
+              )}
+              {colorB && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-text-secondary">B</span>
+                  <div className="h-7 border border-border-default" style={{ background: toRgb(colorB) }} />
+                </div>
+              )}
+            </div>
+          )
+        })()}
+
         {Array.from(groups.entries()).map(([group, props]) => (
           <div key={group}>
             {group && (
@@ -109,24 +188,46 @@ export function PropertiesPanel() {
                 if (!isVisible(prop.visibleWhen, (u) => {
                   const p = def.properties.find((p) => p.uniform === u)
                   return p ? getValue(p) : undefined
-                })) return null
+                }, connectedInputPorts)) return null
 
                 // If linked port is connected, show read-only value instead of control
                 if (prop.linkedPort && connectedInputPorts.has(prop.linkedPort)) {
                   const edge = connectedEdges.find((e) => e.targetHandle === prop.linkedPort)
                   const connectedValue = edge ? evalValues.get(`${edge.source}:${edge.sourceHandle}`) : undefined
                   return (
-                    <div key={prop.uniform} className="flex items-center gap-2">
-                      <span className="text-[10px] text-text-muted shrink-0">{prop.label}</span>
-                      <span
-                        className="text-[10px] font-mono px-1.5 py-0.5"
-                        style={{ color: 'var(--color-accent)', background: 'color-mix(in oklch, var(--color-accent) 12%, transparent)' }}
-                      >
-                        → {connectedValue !== undefined ? connectedValue.toFixed(2) : '—'}
-                      </span>
+                    <div key={prop.uniform} className="flex flex-col gap-1">
+                      <span className="text-xs font-semibold text-text-secondary">{prop.label}</span>
+                      <div className="h-7 flex items-center justify-center border border-border-default bg-accent/15">
+                        <span className="text-xs font-mono text-accent">
+                          {connectedValue !== undefined ? connectedValue.toFixed(2) : '—'}
+                        </span>
+                      </div>
                     </div>
                   )
                 }
+
+                // If linkedPath and path port is connected, show path-computed value as display
+                if (prop.linkedPath && connectedInputPorts.has('path')) {
+                  const pathValue = evalValues.get(`${selectedId}:${prop.uniform}`)
+                  return (
+                    <div key={prop.uniform} className="flex flex-col gap-1">
+                      <span className="text-xs font-semibold text-text-secondary">{prop.label}</span>
+                      <div className="h-7 flex items-center justify-center border border-border-default bg-accent/15">
+                        <span className="text-xs font-mono text-accent">
+                          {pathValue !== undefined ? pathValue.toFixed(2) : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                }
+
+                // Override ranges/display when node is in color mode
+                const effectiveProp =
+                  (node.data.colorMode && prop.uniform === 'numInt')
+                    ? { ...prop, min: 0, max: 255, hardMin: 0, hardMax: 255 }
+                  : (node.data.colorMode && prop.uniform === 'value' && node.type === 'shader/math')
+                    ? { ...prop, min: 0, max: 255, hardMin: 0, hardMax: 255, step: 1 }
+                  : prop
 
                 switch (prop.type) {
                   case 'float':
@@ -134,45 +235,120 @@ export function PropertiesPanel() {
                     return (
                       <SliderControl
                         key={prop.uniform}
-                        param={prop}
+                        param={effectiveProp}
                         value={getValue(prop) as number}
                         onChange={(v) => handleChange(prop.uniform, v)}
+                        onBeforeChange={snapshot}
                       />
                     )
-                  case 'color':
+                  case 'color': {
+                    const connR = connectedInputPorts.has('r')
+                    const connG = connectedInputPorts.has('g')
+                    const connB = connectedInputPorts.has('b')
+                    const anyConnected = connR || connG || connB
+                    const hiddenChannels = anyConnected
+                      ? new Set<string>([connR ? 'r' : '', connG ? 'g' : '', connB ? 'b' : ''].filter(Boolean))
+                      : undefined
+                    let displayValue = getValue(prop) as [number, number, number, number]
+                    if (anyConnected) {
+                      // Read live float values directly from the evaluator store via connected edges
+                      const base = displayValue
+                      const rEdge = connectedEdges.find((e) => e.targetHandle === 'r')
+                      const gEdge = connectedEdges.find((e) => e.targetHandle === 'g')
+                      const bEdge = connectedEdges.find((e) => e.targetHandle === 'b')
+                      const rSrc = rEdge ? allNodes.find((n) => n.id === rEdge.source) : undefined
+                      const gSrc = gEdge ? allNodes.find((n) => n.id === gEdge.source) : undefined
+                      const bSrc = bEdge ? allNodes.find((n) => n.id === bEdge.source) : undefined
+                      const rRaw = rEdge ? (evalValues.get(`${rEdge.source}:${rEdge.sourceHandle}`) ?? base[0]) : base[0]
+                      const gRaw = gEdge ? (evalValues.get(`${gEdge.source}:${gEdge.sourceHandle}`) ?? base[1]) : base[1]
+                      const bRaw = bEdge ? (evalValues.get(`${bEdge.source}:${bEdge.sourceHandle}`) ?? base[2]) : base[2]
+                      const r = rSrc?.data?.colorMode ? rRaw / 255 : rRaw
+                      const g = gSrc?.data?.colorMode ? gRaw / 255 : gRaw
+                      const b = bSrc?.data?.colorMode ? bRaw / 255 : bRaw
+                      displayValue = [r, g, b, base[3]]
+                    }
                     return (
                       <ColorControl
                         key={prop.uniform}
                         param={prop}
-                        value={getValue(prop) as [number, number, number, number]}
+                        value={displayValue}
                         onChange={(v) => handleChange(prop.uniform, v)}
+                        onBeforeChange={snapshot}
+                        hiddenChannels={hiddenChannels}
                       />
                     )
+                  }
                   case 'bool':
                     return (
                       <ToggleControl
                         key={prop.uniform}
                         param={prop}
                         value={getValue(prop) as boolean}
-                        onChange={(v) => handleChange(prop.uniform, v)}
+                        onChange={(v) => handleChange(prop.uniform, v, true)}
                       />
                     )
-                  case 'select':
+                  case 'select': {
+                    // Lock op/numType selects when node is in color mode
+                    if (node.data.colorMode && (prop.uniform === 'numType' || (prop.uniform === 'op' && node.type === 'shader/math'))) {
+                      return (
+                        <div key={prop.uniform} className="flex flex-col gap-1">
+                          <span className="text-xs font-semibold text-text-secondary">{prop.label}</span>
+                          <div className="h-7 flex items-center justify-center border border-border-default bg-accent/15">
+                            <span className="text-xs font-mono text-accent">{node.type === 'shader/math' ? 'Number' : 'INT'}</span>
+                          </div>
+                        </div>
+                      )
+                    }
+                    // Filter options where visibleWhenPortDisconnected points to a connected port
+                    const filteredOptions = prop.options?.filter(
+                      (o) => !o.visibleWhenPortDisconnected || !connectedInputPorts.has(o.visibleWhenPortDisconnected)
+                    )
+                    const filteredProp = filteredOptions !== prop.options
+                      ? { ...prop, options: filteredOptions }
+                      : prop
                     return (
                       <SelectControl
                         key={prop.uniform}
-                        param={prop}
+                        param={filteredProp}
                         value={getValue(prop) as number}
-                        onChange={(v) => handleChange(prop.uniform, v)}
+                        onChange={(v) => handleChange(prop.uniform, v, true)}
                       />
                     )
+                  }
                   case 'noderef':
                     return (
                       <NodeRefControl
                         key={prop.uniform}
                         prop={prop}
                         value={(getValue(prop) as string) ?? ''}
-                        onChange={(v) => handleChange(prop.uniform, v || undefined)}
+                        onChange={(v) => handleChange(prop.uniform, v || undefined, true)}
+                      />
+                    )
+                  case 'file':
+                    return (
+                      <FileControl
+                        key={prop.uniform}
+                        param={prop}
+                        value={getValue(prop)}
+                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                      />
+                    )
+                  case 'textarea':
+                    return (
+                      <TextAreaControl
+                        key={prop.uniform}
+                        param={prop}
+                        value={(getValue(prop) as string) ?? ''}
+                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                      />
+                    )
+                  case 'colorramp':
+                    return (
+                      <ColorRampControl
+                        key={prop.uniform}
+                        param={prop}
+                        value={(getValue(prop) as ColorRampStop[]) ?? []}
+                        onChange={(v) => handleChange(prop.uniform, v, true)}
                       />
                     )
                   default:

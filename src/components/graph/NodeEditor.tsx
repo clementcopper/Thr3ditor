@@ -132,6 +132,7 @@ export function NodeEditor() {
   const setNodes = useGraphStore((s) => s.setNodes)
   const setEdges = useGraphStore((s) => s.setEdges)
   const addEdge = useGraphStore((s) => s.addEdge)
+  const updateNodeData = useGraphStore((s) => s.updateNodeData)
   const setSelectedNode = useEditorStore((s) => s.setSelectedNode)
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -152,20 +153,46 @@ export function NodeEditor() {
 
   const edgeTypes = useMemo(() => ({ data: DataEdge }), [])
 
+  const snapshot = useGraphStore((s) => s.snapshot)
+
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
+      if (changes.some((c) => c.type === 'remove')) snapshot()
       const updated = applyNodeChanges(changes, nodes as any) as any
       setNodes(updated)
     },
-    [nodes, setNodes],
+    [nodes, setNodes, snapshot],
   )
+
+  const COLOR_RGB_HANDLES = new Set(['r', 'g', 'b'])
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
+      if (changes.some((c) => c.type === 'remove')) snapshot()
+      // When a Math→Color.r/g/b edge is removed, clear colorMode if no other Color connections remain
+      for (const c of changes) {
+        if (c.type !== 'remove') continue
+        const edge = edges.find((e) => e.id === c.id)
+        if (!edge || !COLOR_RGB_HANDLES.has(edge.targetHandle ?? '')) continue
+        const targetNode = nodes.find((n) => n.id === edge.target)
+        const sourceNode = nodes.find((n) => n.id === edge.source)
+        if (!sourceNode) continue
+        const isColorTarget = targetNode?.type === 'color'
+        const isShaderColorTarget = targetNode?.type === 'shader/color'
+        if (!isColorTarget && !isShaderColorTarget) continue
+        if (isColorTarget && sourceNode.type !== 'math') continue
+        if (isShaderColorTarget && sourceNode.type !== 'shader/math') continue
+        const remainingColorEdges = edges.filter(
+          (e) => e.id !== edge.id && e.source === edge.source &&
+            COLOR_RGB_HANDLES.has(e.targetHandle ?? '') &&
+            nodes.find((n) => n.id === e.target)?.type === (isColorTarget ? 'color' : 'shader/color'),
+        )
+        if (remainingColorEdges.length === 0) updateNodeData(sourceNode.id, { colorMode: false })
+      }
       const updated = applyEdgeChanges(changes, edges as any) as any
       setEdges(updated)
     },
-    [edges, setEdges],
+    [edges, nodes, setEdges, snapshot, updateNodeData],
   )
 
   const isValidConnection = useCallback(
@@ -187,6 +214,22 @@ export function NodeEditor() {
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!isValidConnection(connection)) return
+      // Auto-switch texture node to Normal mode when connecting to its 'source' port
+      if (connection.targetHandle === 'source') {
+        const targetNode = nodes.find((n) => n.id === connection.target)
+        if (targetNode?.type === 'texture') updateNodeData(connection.target!, { mode: 2 })
+      }
+      // Auto-configure Number nodes for 0-255 color channel mode
+      if (COLOR_RGB_HANDLES.has(connection.targetHandle ?? '')) {
+        const targetNode = nodes.find((n) => n.id === connection.target)
+        const sourceNode = nodes.find((n) => n.id === connection.source)
+        if (targetNode?.type === 'color' && sourceNode?.type === 'math' && Number(sourceNode.data.mode ?? 0) === 0) {
+          updateNodeData(connection.source!, { numType: '1', colorMode: true })
+        }
+        if (targetNode?.type === 'shader/color' && sourceNode?.type === 'shader/math' && Number(sourceNode.data.op ?? 0) === 9) {
+          updateNodeData(connection.source!, { colorMode: true })
+        }
+      }
       addEdge({
         id: `e-${connection.source}-${connection.sourceHandle}-${connection.target}-${connection.targetHandle}`,
         source: connection.source!,
@@ -195,7 +238,7 @@ export function NodeEditor() {
         targetHandle: connection.targetHandle!,
       })
     },
-    [addEdge, isValidConnection],
+    [addEdge, isValidConnection, nodes, updateNodeData],
   )
 
   const onNodeClick = useCallback(
@@ -208,8 +251,9 @@ export function NodeEditor() {
     setContextMenu(null)
   }, [setSelectedNode])
 
-  // Alt+drag: record origin on drag start
+  // Alt+drag: record origin on drag start; also snapshot for undo
   const onNodeDragStart = useCallback((e: React.MouseEvent, node: any) => {
+    useGraphStore.getState().snapshot()
     if (!e.altKey) return
     altDragOrigin.current = { nodeId: node.id, position: { ...node.position } }
   }, [])
@@ -260,6 +304,8 @@ export function NodeEditor() {
         onNodeDragStart={onNodeDragStart}
         onNodeDragStop={onNodeDragStop}
         fitView
+        minZoom={0.25}
+        maxZoom={2.00}
         proOptions={{ hideAttribution: true }}
         defaultEdgeOptions={{ type: 'data', animated: true }}
       >

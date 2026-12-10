@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+glTF/
+3D Assets/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

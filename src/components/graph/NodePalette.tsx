@@ -3,8 +3,7 @@ import { getAllNodeDefs } from '../../graph-engine/node-registry'
 import { useGraphStore } from '../../store/graph-store'
 import type { NodeDefinition } from '../../types/node-graph'
 
-
-let nextId = 100
+let nextId = 1
 
 type ContextMenu = {
   screen: { x: number; y: number }
@@ -16,29 +15,71 @@ type Props = {
   onClose: () => void
 }
 
+// Display order for categories
+const CATEGORY_ORDER: NodeDefinition['category'][] = [
+  'scene', 'object', 'geometry', 'material', 'transform',
+  'light', 'camera', 'path', 'shader', 'texture', 'color',
+  'math', 'time', 'input', 'effect',
+]
+
+const CATEGORY_LABELS: Record<NodeDefinition['category'], string> = {
+  scene: 'Scene', object: 'Object', geometry: 'Geometry', material: 'Material',
+  transform: 'Transform', light: 'Light', camera: 'Camera', path: 'Path',
+  shader: 'Shader', texture: 'Texture', color: 'Color', math: 'Math',
+  time: 'Time', input: 'Input', effect: 'Effect',
+}
+
+// Category groups for filter buttons
+const FILTER_GROUPS: Record<string, NodeDefinition['category'][]> = {
+  '3D':     ['scene', 'object', 'geometry', 'material', 'transform', 'light', 'camera', 'path', 'texture', 'color', 'math', 'time', 'input'],
+  'Shader': ['shader'],
+}
+
 export function NodePalette({ contextMenu, onClose }: Props) {
   const [search, setSearch] = useState('')
+  const [activeFilters, setActiveFilters] = useState<Set<string>>(new Set())
   const addNode = useGraphStore((s) => s.addNode)
   const addEdge = useGraphStore((s) => s.addEdge)
+  const nodes = useGraphStore((s) => s.nodes)
   const panelRef = useRef<HTMLDivElement>(null)
 
-  const allDefs = useMemo(() => getAllNodeDefs(), [])
+  const allDefs = useMemo(() => getAllNodeDefs().filter((d) => !d.hidden), [])
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return allDefs
-    const q = search.toLowerCase()
-    return allDefs.filter(
-      (d) => d.label.toLowerCase().includes(q) || d.type.toLowerCase().includes(q),
-    )
-  }, [allDefs, search])
+    let defs = allDefs
+    // Apply category filters — union of all active groups; if none active show all
+    if (activeFilters.size > 0) {
+      const allowed = new Set<NodeDefinition['category']>()
+      for (const label of activeFilters) {
+        for (const cat of FILTER_GROUPS[label] ?? []) allowed.add(cat)
+      }
+      defs = defs.filter((d) => allowed.has(d.category))
+    }
+    // Apply search
+    if (search.trim()) {
+      const q = search.toLowerCase()
+      defs = defs.filter(
+        (d) => d.label.toLowerCase().includes(q) || d.type.toLowerCase().includes(q),
+      )
+    }
+    return defs
+  }, [allDefs, search, activeFilters])
 
+  // Group by category, respecting display order
   const grouped = useMemo(() => {
-    const map = new Map<string, NodeDefinition[]>()
+    const map = new Map<NodeDefinition['category'], NodeDefinition[]>()
     for (const def of filtered) {
       if (!map.has(def.category)) map.set(def.category, [])
       map.get(def.category)!.push(def)
     }
-    return map
+    const result: [NodeDefinition['category'], NodeDefinition[]][] = []
+    for (const cat of CATEGORY_ORDER) {
+      if (map.has(cat)) result.push([cat, map.get(cat)!])
+    }
+    for (const [cat, defs] of map.entries()) {
+      if (!CATEGORY_ORDER.includes(cat)) result.push([cat, defs])
+    }
+    return result
   }, [filtered])
 
   // Close on click outside
@@ -49,15 +90,11 @@ export function NodePalette({ contextMenu, onClose }: Props) {
         onClose()
       }
     }
-    // Delay to avoid closing on the same click that opened it
     const t = setTimeout(() => window.addEventListener('pointerdown', onPointerDown), 50)
-    return () => {
-      clearTimeout(t)
-      window.removeEventListener('pointerdown', onPointerDown)
-    }
+    return () => { clearTimeout(t); window.removeEventListener('pointerdown', onPointerDown) }
   }, [contextMenu, onClose])
 
-  // Reset search when menu closes
+  // Reset only search on close — filter state persists
   useEffect(() => {
     if (!contextMenu) setSearch('')
   }, [contextMenu])
@@ -66,6 +103,12 @@ export function NodePalette({ contextMenu, onClose }: Props) {
 
   const handleAdd = (def: NodeDefinition) => {
     const { x: baseX, y: baseY } = contextMenu.flow
+    // Compute safe starting ID: max of all existing numeric IDs + 1
+    const maxExisting = nodes.reduce((m, n) => {
+      const num = parseInt(n.id.replace(/\D+/g, ''), 10)
+      return isNaN(num) ? m : Math.max(m, num)
+    }, nextId - 1)
+    nextId = maxExisting + 1
 
     if (def.type === 'object/mesh') {
       const geoId = `n${nextId++}`
@@ -77,15 +120,14 @@ export function NodePalette({ contextMenu, onClose }: Props) {
       addEdge({ id: `e${nextId++}`, source: geoId, sourceHandle: 'geometry', target: meshId, targetHandle: 'geometry' })
       addEdge({ id: `e${nextId++}`, source: matId, sourceHandle: 'material', target: meshId, targetHandle: 'material' })
     } else {
-      const id = `n${nextId++}`
-      addNode({ id, type: def.type, position: { x: baseX, y: baseY }, data: {} })
+      addNode({ id: `n${nextId++}`, type: def.type, position: { x: baseX, y: baseY }, data: {} })
     }
     onClose()
   }
 
   // Keep menu within viewport
   const menuWidth = 224
-  const menuMaxHeight = 320
+  const menuMaxHeight = 420
   const sx = Math.min(contextMenu.screen.x, window.innerWidth - menuWidth - 8)
   const sy = Math.min(contextMenu.screen.y, window.innerHeight - menuMaxHeight - 8)
 
@@ -97,35 +139,61 @@ export function NodePalette({ contextMenu, onClose }: Props) {
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Search */}
-      <div className="p-2 border-b border-border-default">
+      <div className="p-2 pb-1.5 border-b border-border-default">
         <input
           autoFocus
           type="text"
           placeholder="Search nodes..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose()
-          }}
+          onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
           className="w-full px-2 py-1.5 border border-border-default bg-surface-panel text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-accent"
         />
+        {/* Filter toggles */}
+        <div className="flex gap-1 mt-1.5">
+          {Object.keys(FILTER_GROUPS).map((label) => {
+            const active = activeFilters.has(label)
+            return (
+              <button
+                key={label}
+                onClick={() => setActiveFilters((prev) => {
+                  const next = new Set(prev)
+                  active ? next.delete(label) : next.add(label)
+                  return next
+                })}
+                className={`flex-1 h-6 text-[10px] font-medium border transition-colors cursor-pointer ${
+                  active
+                    ? 'border-accent text-accent bg-[color-mix(in_oklch,var(--color-accent)_15%,transparent)]'
+                    : 'border-border-default text-text-muted hover:text-text-primary hover:bg-surface-panel'
+                }`}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      {/* List */}
-      <div className="overflow-y-auto p-1" style={{ maxHeight: menuMaxHeight - 48 }}>
-        {grouped.size === 0 && (
+      {/* Node list */}
+      <div className="overflow-y-auto p-1" style={{ maxHeight: menuMaxHeight - 72 }}>
+        {grouped.length === 0 && (
           <div className="px-2 py-3 text-xs text-text-muted text-center">No nodes found</div>
         )}
-        {Array.from(grouped.entries()).map(([cat, defs]) => (
-          defs.map((def) => (
-            <button
-              key={def.type}
-              onClick={() => handleAdd(def)}
-              className="w-full text-left px-2 py-1.5 text-xs text-text-primary hover:bg-surface-panel transition-colors cursor-pointer"
-            >
-              {def.label}
-            </button>
-          ))
+        {grouped.map(([cat, defs]) => (
+          <div key={cat}>
+            <div className="px-2 py-0.5 mt-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+              {CATEGORY_LABELS[cat] ?? cat}
+            </div>
+            {defs.map((def) => (
+              <button
+                key={def.type}
+                onClick={() => handleAdd(def)}
+                className="w-full text-left px-3 py-1 text-xs text-text-primary hover:bg-surface-panel transition-colors cursor-pointer"
+              >
+                {def.label}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     </div>

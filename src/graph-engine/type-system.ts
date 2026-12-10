@@ -12,6 +12,10 @@ export const PORT_COLORS: Record<PortType, string> = {
   vec3: '#D42DA2',     // teal
   color: '#FB923C',    // orange
   texture: '#22D3EE',  // fuchsia
+  path: '#C084FC',     // purple
+  sfloat: '#2DD4BF',  // teal  (shader float)
+  svec2: '#E879F9',   // fuchsia (shader vec2)
+  svec3: '#F59E0B',   // amber  (shader vec3/color)
 }
 
 // Category header colors
@@ -22,14 +26,15 @@ export const CATEGORY_COLORS: Record<NodeDefinition['category'], string> = {
   transform: '#ff7300',
   light: '#ffcc00',
   camera: '#0ea5e9',
-  shader: '#000000',
+  shader: '#A3E635',  // lime green
   math: '#6600ff',
   color: '#FB923C',
   texture: '#22D3EE',
   time: '#0004ff',
-  input: '#000000',
+  input: '#7a7875',
   effect: '#000000',
   scene: '#ff0000',
+  path: '#7C3AED',
 }
 
 // Can source → target connect?
@@ -41,14 +46,25 @@ export function canConnect(sourceType: PortType, targetType: PortType): boolean 
 export function isVisible(
   visibleWhen: import('../types/properties').VisibleWhenCondition | import('../types/properties').VisibleWhenCondition[] | undefined,
   getData: (uniform: string) => unknown,
+  connectedPorts?: Set<string>,
 ): boolean {
   if (!visibleWhen) return true
   const conditions = Array.isArray(visibleWhen) ? visibleWhen : [visibleWhen]
   return conditions.every((cond) => {
+    if ('portDisconnected' in cond) {
+      return !connectedPorts?.has(cond.portDisconnected)
+    }
+    if ('portConnected' in cond) {
+      return connectedPorts?.has(cond.portConnected) ?? false
+    }
+    if ('uniformFalsy' in cond) {
+      return !getData(cond.uniformFalsy)
+    }
     const depVal = getData(cond.uniform)
     if (cond.equal !== undefined) {
       const eq = cond.equal
-      const matches = Array.isArray(eq) ? eq.includes(depVal as number) : depVal === eq
+      // eslint-disable-next-line eqeqeq
+      const matches = Array.isArray(eq) ? eq.some((v) => depVal == v) : depVal == eq
       if (!matches) return false
     }
     if (cond.notEqual !== undefined) {

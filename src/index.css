@@ -24,6 +24,10 @@
   --color-text-primary:     oklch(0.90 0.010 48);
   --color-text-secondary:   oklch(0.70 0.010 48);
   --color-text-muted:       oklch(0.50 0.010 48);
+  --color-text-accent:      var(--color-accent);
+
+  /* Radii — global exceptions to the no-radius rule */
+  --radius-panel-btn: 0px;
 }
 
 *,
@@ -33,6 +37,52 @@
   border-radius: 0 !important;
 }
 
+/* ReactFlow built-in node types ('input', 'output', 'default') apply default white styling.
+   Our custom NodeRenderer handles all styling — reset the wrappers. */
+.react-flow__node-input,
+.react-flow__node-output,
+.react-flow__node-default {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+
+/* react-colorful: background matches panel so the gap between saturation + hue bar disappears */
+.react-colorful {
+  background: var(--color-surface-panel) !important;
+}
+
+/* react-colorful: saturation pointer → 24×24px, 1px border */
+.react-colorful__saturation-pointer {
+  width: 20px !important;
+  height: 20px !important;
+  border-width: 1px !important;
+}
+
+/* react-colorful: hue + alpha pointer → thin vertical bar */
+.react-colorful__hue-pointer,
+.react-colorful__alpha-pointer {
+  width: 0px !important;
+  height: 100%!important;
+  border: solid 2px var(--color-surface-elevated) !important;
+  box-shadow: 0 0 0 1px white, 0 0 0 1px white !important;
+  background: black !important;
+}
+
+/* Panel collapse buttons — exception to the no-radius rule */
+/* Horizontal (graph): top edge flush with border, bottom corners rounded */
+.panel-collapse-btn-h {
+  border-bottom-left-radius: var(--radius-panel-btn) !important;
+  border-bottom-right-radius: var(--radius-panel-btn) !important;
+}
+/* Vertical (right panel): left edge flush with border, right corners rounded */
+.panel-collapse-btn-v {
+  border-top-right-radius: var(--radius-panel-btn) !important;
+  border-bottom-right-radius: var(--radius-panel-btn) !important;
+}
+
 body {
   margin: 0;
   background: var(--color-surface-base);
@@ -40,4 +90,31 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Timeline scrubber */
+.timeline-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  outline: none;
+  cursor: pointer;
+  border-radius: 0 !important;
+}
+.timeline-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  background: var(--color-accent);
+  cursor: pointer;
+  border-radius: 0 !important;
+}
+.timeline-scrubber::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  background: var(--color-accent);
+  cursor: pointer;
+  border: none;
+  border-radius: 0 !important;
 }

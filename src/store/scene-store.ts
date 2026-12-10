@@ -7,6 +7,6 @@ interface SceneState {
 }
 
 export const useSceneStore = create<SceneState>((set) => ({
-  scene: { meshes: [], lights: [] },
+  scene: { meshes: [], gltfObjects: [], paths: [], lights: [], smoothShading: true, bgColor: '#191614', envIntensity: 1, showEnvBackground: false },
   setScene: (scene) => set({ scene }),
 }))

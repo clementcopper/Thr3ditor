@@ -4,7 +4,7 @@ import { useEditorStore } from '../../store/editor-store'
 import { useGraphStore } from '../../store/graph-store'
 import { useEvaluatorStore } from '../../store/evaluator-store'
 import { getNodeDef } from '../../graph-engine/node-registry'
-import { isVisible } from '../../graph-engine/type-system'
+import { isVisible, portsHiddenByChange } from '../../graph-engine/type-system'
 import { SliderControl } from './controls/SliderControl'
 import { ColorControl } from './controls/ColorControl'
 import { ToggleControl } from './controls/ToggleControl'
@@ -102,6 +102,19 @@ export function PropertiesPanel() {
   const handleChange = (uniform: string, value: unknown, withSnapshot: boolean | 'burst' = false) => {
     if (withSnapshot === 'burst') snapshotBurst(`${node.id}:${uniform}`)
     else if (withSnapshot) snapshot()
+    // A port that this change hides loses its cables, in the same undo step (PATTERNS.md § Port-Sichtbarkeit)
+    const before = { ...def.defaults, ...node.data }
+    const hidden = portsHiddenByChange(def, before, { ...before, [uniform]: value }, connectedInputPorts)
+    if (hidden.inputs.size > 0 || hidden.outputs.size > 0) {
+      const gs = useGraphStore.getState()
+      const edges = gs.edges.filter((e) =>
+        !(e.target === node.id && hidden.inputs.has(e.targetHandle)) &&
+        !(e.source === node.id && hidden.outputs.has(e.sourceHandle)))
+      if (edges.length !== gs.edges.length) {
+        gs.setGraph(gs.nodes.map((n) => (n.id === node.id ? { ...n, data: { ...n.data, [uniform]: value } } : n)), edges)
+        return
+      }
+    }
     updateNodeData(node.id, { [uniform]: value })
   }
 

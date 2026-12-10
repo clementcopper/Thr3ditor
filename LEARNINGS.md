@@ -48,6 +48,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Loops are refused in `isValidConnection` (`createsCycle`) — compiler and evaluator recurse without a visited set.
 - One cable per input; only `mesh`/`light` inputs collect many — `connectEdge` in `type-system.ts`.
 - `visibleWhen` `equal` and `notEqual` both compare loosely — select values arrive as `'0'` or `0`.
+- A port hidden by a property change loses its cables: `portsHiddenByChange` in `PropertiesPanel.handleChange`.
+- Mesh node has no position fields — Position/Rotation/Scale live on Transform nodes only (PATTERNS.md).
 
 ## Viewport, Camera & Gizmos
 
@@ -82,6 +84,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - A material or geometry from `useMemo` mounted via `<primitive>` needs `useDisposeOnChange` — R3F never frees primitives.
 - LiveEvaluator sets `changed` only when a value differs — an unconditional flag re-rendered both viewports at 60 fps.
 - Mesh textures are disposed on unmount via `loadedTexturesRef`; a new slot set frees the previous one.
+- Transform chains: LiveEvaluator sums via `evaluateTransformChain`, never overwrites the compiled sum with one port value.
+- Gizmo write-back adds the drag to the node's own value (`gizmoWriteBack`) — the world value double-counts other Transforms.
 
 ## Lights & Environment
 

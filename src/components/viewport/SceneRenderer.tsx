@@ -1197,13 +1197,7 @@ function MeshObject({
     gs.snapshot()
     if (transformNode) {
       // Update existing transform node
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
-      } else if (gizmoMode === 'scale') {
-        gs.updateNodeData(transformNode.id, { sx: scale.x, sy: scale.y, sz: scale.z })
-      }
+      gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, mesh.transform, pos, rot, scale))
     } else {
       // Auto-create and insert a new transform node into the chain
       const baseData = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 }
@@ -1781,6 +1775,84 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
  * LiveEvaluator runs inside the R3F render loop.
  * Evaluates dynamic float connections and updates the compiled scene.
  */
+/**
+ * Values for the Transform node a gizmo drag writes to: the node's own value plus what the drag
+ * changed (`chain` is the summed chain the object showed before the drag). Writing the object's
+ * whole position into one node counted every other Transform of the same kind twice.
+ */
+function gizmoWriteBack(
+  gizmoMode: 'translate' | 'rotate' | 'scale',
+  own: Record<string, unknown>,
+  chain: { position: number[]; rotation: number[]; scale: number[] },
+  pos: THREE.Vector3,
+  rot: THREE.Euler,
+  scale: THREE.Vector3,
+): Record<string, number> {
+  const RAD2DEG = 180 / Math.PI
+  const num = (v: unknown, fallback: number) => (typeof v === 'number' ? v : fallback)
+  if (gizmoMode === 'translate') {
+    return {
+      tx: num(own.tx, 0) + pos.x - chain.position[0],
+      ty: num(own.ty, 0) + pos.y - chain.position[1],
+      tz: num(own.tz, 0) + pos.z - chain.position[2],
+    }
+  }
+  if (gizmoMode === 'rotate') {
+    return {
+      rx: num(own.rx, 0) + (rot.x - chain.rotation[0]) * RAD2DEG,
+      ry: num(own.ry, 0) + (rot.y - chain.rotation[1]) * RAD2DEG,
+      rz: num(own.rz, 0) + (rot.z - chain.rotation[2]) * RAD2DEG,
+    }
+  }
+  const ratio = (now: number, before: number) => (before !== 0 ? now / before : now)
+  return {
+    sx: num(own.sx, 1) * ratio(scale.x, chain.scale[0]),
+    sy: num(own.sy, 1) * ratio(scale.y, chain.scale[1]),
+    sz: num(own.sz, 1) * ratio(scale.z, chain.scale[2]),
+  }
+}
+
+/**
+ * Position / rotation (radians) / scale of a Transform chain, summed the way the compiler's
+ * `resolveTransformChain` does, with float ports on the Transform nodes evaluated live.
+ */
+function evaluateTransformChain(
+  transformIds: string[],
+  nodes: import('../../types/node-graph').GraphNode[],
+  edges: import('../../types/node-graph').GraphEdge[],
+  ctx: Parameters<typeof evaluateFloatPort>[4],
+  cache: Parameters<typeof evaluateFloatPort>[5],
+): { position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] } {
+  const position: [number, number, number] = [0, 0, 0]
+  const rotation: [number, number, number] = [0, 0, 0]
+  const scale: [number, number, number] = [1, 1, 1]
+  const DEG2RAD = Math.PI / 180
+  const defaults = getNodeDef('transform')?.defaults ?? {}
+  for (const id of transformIds) {
+    const node = nodes.find((n) => n.id === id)
+    if (!node) continue
+    const props = { ...defaults, ...node.data }
+    const mode = Number(props.mode ?? 0)
+    const keys = mode === 0 ? ['tx', 'ty', 'tz'] : mode === 1 ? ['rx', 'ry', 'rz'] : ['sx', 'sy', 'sz']
+    const v = keys.map((k) => (props[k] as number) ?? (mode === 2 ? 1 : 0))
+    for (const edge of edges) {
+      if (edge.target !== id) continue
+      const axis = edge.targetHandle === 'x' ? 0 : edge.targetHandle === 'y' ? 1 : edge.targetHandle === 'z' ? 2 : -1
+      if (axis < 0) continue
+      const src = nodes.find((n) => n.id === edge.source)
+      if (!src || (src.type !== 'time' && src.type !== 'math' && src.type !== 'input')) continue
+      const val = evaluateFloatPort(src.id, edge.sourceHandle, nodes, edges, ctx, cache)
+      if (val !== undefined) v[axis] = val
+    }
+    for (let i = 0; i < 3; i++) {
+      if (mode === 0) position[i] += v[i]
+      else if (mode === 1) rotation[i] += v[i] * DEG2RAD
+      else scale[i] *= v[i]
+    }
+  }
+  return { position, rotation, scale }
+}
+
 /** Light input ports that carry the node's property name → the key `normalizeLightProps` (compiler) hands to LightObject. */
 const LIGHT_PORT_TO_PROP: Record<string, string> = {
   areaWidth: 'width',
@@ -1865,6 +1937,7 @@ function LiveEvaluator() {
     let changed = false
     const newMeshes = scene.meshes.map((mesh) => {
       let meshChanged = false
+      let chainAnimated = false
       const matProps = { ...mesh.materialProps }
       const geoProps = { ...mesh.geometryProps }
       const transform = { ...mesh.transform }
@@ -1916,28 +1989,16 @@ function LiveEvaluator() {
         } else if (targetNode.type === 'geometry') {
           if (mesh.geometryProps[edge.targetHandle] !== val) { geoProps[edge.targetHandle] = val; meshChanged = true }
         } else if (targetNode.type === 'transform') {
-          const targetDef = getNodeDef(targetNode.type)
-          const targetProps = { ...(targetDef?.defaults ?? {}), ...targetNode.data }
-          const mode = (targetProps.mode as number) ?? 0
-          const prop = edge.targetHandle
+          chainAnimated = true
+        }
+      }
 
-          if (mode === 0) {
-            // Translate
-            if (prop === 'x' && transform.position[0] !== val) { transform.position = [...transform.position]; transform.position[0] = val; meshChanged = true }
-            if (prop === 'y' && transform.position[1] !== val) { transform.position = [...transform.position]; transform.position[1] = val; meshChanged = true }
-            if (prop === 'z' && transform.position[2] !== val) { transform.position = [...transform.position]; transform.position[2] = val; meshChanged = true }
-          } else if (mode === 1) {
-            // Rotate
-            const DEG2RAD = Math.PI / 180
-            if (prop === 'x' && transform.rotation[0] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[0] = val * DEG2RAD; meshChanged = true }
-            if (prop === 'y' && transform.rotation[1] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[1] = val * DEG2RAD; meshChanged = true }
-            if (prop === 'z' && transform.rotation[2] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[2] = val * DEG2RAD; meshChanged = true }
-          } else if (mode === 2) {
-            // Scale
-            if (prop === 'x' && transform.scale[0] !== val) { transform.scale = [...transform.scale]; transform.scale[0] = val; meshChanged = true }
-            if (prop === 'y' && transform.scale[1] !== val) { transform.scale = [...transform.scale]; transform.scale[1] = val; meshChanged = true }
-            if (prop === 'z' && transform.scale[2] !== val) { transform.scale = [...transform.scale]; transform.scale[2] = val; meshChanged = true }
-          }
+      // A float port on a Transform node replaces that node's own value; the chain is summed as the
+      // compiler sums it (an overwrite here dropped every other Transform of the same kind)
+      if (chainAnimated) {
+        const live = evaluateTransformChain(mesh.transformNodeIds, nodes, edges, ctx, cache)
+        for (const key of ['position', 'rotation', 'scale'] as const) {
+          if (live[key].some((x, i) => x !== transform[key][i])) { transform[key] = live[key]; meshChanged = true }
         }
       }
 
@@ -1988,6 +2049,7 @@ function LiveEvaluator() {
     // Evaluate float inputs on gltf object transform nodes
     const newGltfObjects = scene.gltfObjects.map((gltf) => {
       let gltfChanged = false
+      let chainAnimated = false
       const transform = { ...gltf.transform }
 
       const ownedNodeIds = new Set([gltf.id, ...gltf.transformNodeIds])
@@ -2004,25 +2066,13 @@ function LiveEvaluator() {
 
         const targetNode = nodes.find((n) => n.id === edge.target)
         if (!targetNode || targetNode.type !== 'transform') continue
+        chainAnimated = true
+      }
 
-        const targetDef = getNodeDef(targetNode.type)
-        const targetProps = { ...(targetDef?.defaults ?? {}), ...targetNode.data }
-        const mode = (targetProps.mode as number) ?? 0
-        const prop = edge.targetHandle
-
-        if (mode === 0) {
-          if (prop === 'x' && transform.position[0] !== val) { transform.position = [...transform.position]; transform.position[0] = val; gltfChanged = true }
-          if (prop === 'y' && transform.position[1] !== val) { transform.position = [...transform.position]; transform.position[1] = val; gltfChanged = true }
-          if (prop === 'z' && transform.position[2] !== val) { transform.position = [...transform.position]; transform.position[2] = val; gltfChanged = true }
-        } else if (mode === 1) {
-          const DEG2RAD = Math.PI / 180
-          if (prop === 'x' && transform.rotation[0] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[0] = val * DEG2RAD; gltfChanged = true }
-          if (prop === 'y' && transform.rotation[1] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[1] = val * DEG2RAD; gltfChanged = true }
-          if (prop === 'z' && transform.rotation[2] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[2] = val * DEG2RAD; gltfChanged = true }
-        } else if (mode === 2) {
-          if (prop === 'x' && transform.scale[0] !== val) { transform.scale = [...transform.scale]; transform.scale[0] = val; gltfChanged = true }
-          if (prop === 'y' && transform.scale[1] !== val) { transform.scale = [...transform.scale]; transform.scale[1] = val; gltfChanged = true }
-          if (prop === 'z' && transform.scale[2] !== val) { transform.scale = [...transform.scale]; transform.scale[2] = val; gltfChanged = true }
+      if (chainAnimated) {
+        const live = evaluateTransformChain(gltf.transformNodeIds, nodes, edges, ctx, cache)
+        for (const key of ['position', 'rotation', 'scale'] as const) {
+          if (live[key].some((x, i) => x !== transform[key][i])) { transform[key] = live[key]; gltfChanged = true }
         }
       }
 
@@ -2493,13 +2543,7 @@ function GltfObject({
     // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
     gs.snapshot()
     if (transformNode) {
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
-      } else if (gizmoMode === 'scale') {
-        gs.updateNodeData(transformNode.id, { sx: scale.x, sy: scale.y, sz: scale.z })
-      }
+      gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, gltf.transform, pos, rot, scale))
     } else {
       const baseData = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 }
       const modeData =
@@ -2627,10 +2671,14 @@ function PathObject({ path }: { path: CompiledPath }) {
     // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
     gs.snapshot()
     if (transformNode) {
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
+      if (gizmoMode !== 'scale') {
+        const DEG2RAD = Math.PI / 180
+        const chain = {
+          position: path.position,
+          rotation: ['rotationX', 'rotationY', 'rotationZ'].map((k) => ((path.pathProps[k] as number) ?? 0) * DEG2RAD),
+          scale: [1, 1, 1],
+        }
+        gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, chain, pos, rot, groupRef.current.scale))
       }
     } else {
       // Auto-create and insert a new Transform node into the path chain

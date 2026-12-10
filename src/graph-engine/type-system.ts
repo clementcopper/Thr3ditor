@@ -74,6 +74,25 @@ export function connectEdge(edges: GraphEdge[], edge: GraphEdge, targetType: Por
   return [...kept, edge]
 }
 
+/**
+ * Port names that are visible with `before` data and gone with `after` data (a mode switch that
+ * hides ports). Their cables are removed — an invisible cable would keep driving values.
+ */
+export function portsHiddenByChange(
+  def: NodeDefinition,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  connectedInputs: Set<string>,
+): { inputs: Set<string>; outputs: Set<string> } {
+  const visible = (ports: NodeDefinition['inputs'], data: Record<string, unknown>) =>
+    new Set(ports.filter((p) => isVisible(p.visibleWhen, (k) => data[k], connectedInputs)).map((p) => p.name))
+  const gone = (ports: NodeDefinition['inputs']) => {
+    const now = visible(ports, after)
+    return new Set([...visible(ports, before)].filter((name) => !now.has(name)))
+  }
+  return { inputs: gone(def.inputs), outputs: gone(def.outputs) }
+}
+
 // Check if a port/property is visible given a visibleWhen condition and current data
 export function isVisible(
   visibleWhen: import('../types/properties').VisibleWhenCondition | import('../types/properties').VisibleWhenCondition[] | undefined,

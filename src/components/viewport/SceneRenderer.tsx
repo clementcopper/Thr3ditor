@@ -487,8 +487,8 @@ function ShaderMaterialObject({
   }, [loadedTextures, mat, uniforms])
 
   // Per-frame: time, mouse, resolution, float inputs
-  useFrame(({ clock, mouse, viewport }) => {
-    uniforms.uTime.value = clock.getElapsedTime()
+  useFrame(({ mouse, viewport }) => {
+    uniforms.uTime.value = useAnimationStore.getState().elapsed
     uniforms.uMouse.value.set(mouse.x * 0.5 + 0.5, mouse.y * 0.5 + 0.5)
     uniforms.uResolution.value.set(viewport.width, viewport.height)
     uniforms.uFloat1.value = (mpRef.current.u1 as number) ?? 0
@@ -950,6 +950,16 @@ function BackgroundShader({ bg }: { bg: CompiledBackgroundShader }) {
   )
 }
 
+/** Identity of a data URL for an effect key without carrying megabytes: its length plus 512 characters sampled across it. */
+function dataUrlKey(url: string): string {
+  const SAMPLES = 512
+  if (url.length <= SAMPLES) return url
+  const step = url.length / SAMPLES
+  let key = `${url.length}:`
+  for (let i = 0; i < SAMPLES; i++) key += url[Math.floor(i * step)]
+  return key
+}
+
 function MeshObject({
   mesh,
   editorShading,
@@ -973,13 +983,13 @@ function MeshObject({
     .map(([k, v]) => {
       if (v.normalFrom) {
         const src = v.normalFrom.dataUrl
-          ? `img`
+          ? `img:${dataUrlKey(v.normalFrom.dataUrl)}`
           : v.normalFrom.noiseProps
             ? `n:${v.normalFrom.noiseProps.noiseType}:${v.normalFrom.noiseProps.scale}:${v.normalFrom.noiseProps.detail}:${v.normalFrom.noiseProps.roughness}:${v.normalFrom.noiseProps.resolution}`
             : 'empty'
         return `${k}:normal:${src}:s${v.normalStrength ?? 3}`
       }
-      if (v.dataUrl) return `${k}:img:${v.nodeId}`
+      if (v.dataUrl) return `${k}:img:${v.nodeId}:${dataUrlKey(v.dataUrl)}:${v.flipY === false ? 'noflip' : 'flip'}`
       if (v.noiseProps) return `${k}:n:${v.noiseProps.noiseType}:${v.noiseProps.scale}:${v.noiseProps.detail}:${v.noiseProps.roughness}:${v.noiseProps.resolution}`
       return `${k}:${v.nodeId}`
     })
@@ -1740,6 +1750,15 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
  * LiveEvaluator runs inside the R3F render loop.
  * Evaluates dynamic float connections and updates the compiled scene.
  */
+/** Light input ports that carry the node's property name → the key `normalizeLightProps` (compiler) hands to LightObject. */
+const LIGHT_PORT_TO_PROP: Record<string, string> = {
+  areaWidth: 'width',
+  areaHeight: 'height',
+  areaRotX: 'rotationX',
+  areaRotY: 'rotationY',
+  areaRotZ: 'rotationZ',
+}
+
 function LiveEvaluator() {
   const mouseRef = useRef({ x: 0, y: 0 })
   const lastStoreUpdate = useRef(0)
@@ -2000,9 +2019,12 @@ function LiveEvaluator() {
 
         if (edge.targetHandle === 'pathProgress') {
           pathProgress = val
-        } else if (light.props[edge.targetHandle as string] !== val) {
-          props[edge.targetHandle] = val
-          lightChanged = true
+        } else {
+          const key = LIGHT_PORT_TO_PROP[edge.targetHandle] ?? edge.targetHandle
+          if (light.props[key] !== val) {
+            props[key] = val
+            lightChanged = true
+          }
         }
       }
 
@@ -2190,14 +2212,19 @@ function EnvironmentLoader() {
   const showEnvBgRef = useRef(showEnvBackground)
   useEffect(() => { showEnvBgRef.current = showEnvBackground }, [showEnvBackground])
 
+  // The background is ours only while it is the env texture. The <color> that CameraBackground /
+  // EditorBackground attach when the HDR background is off is already in place when these effects
+  // run — clearing it here left the canvas transparent.
+  function releaseEnvMap() {
+    const tex = envMapRef.current
+    if (tex && threeScene.background === tex) threeScene.background = null
+    if (tex) { tex.dispose(); envMapRef.current = null }
+    threeScene.environment = null
+  }
+
   // Load / reload when file changes
   useEffect(() => {
-    if (envMapRef.current) { envMapRef.current.dispose(); envMapRef.current = null }
-    threeScene.environment = null
-    // Only clear background when EnvironmentLoader owns it (showEnvBackground active).
-    // When showEnvBackground is off, the declarative <color> element in CameraBackground /
-    // EditorBackground owns the background — don't interfere.
-    if (showEnvBgRef.current) threeScene.background = null
+    releaseEnvMap()
     gl.toneMapping = THREE.NoToneMapping
     gl.toneMappingExposure = 1
     if (!envMapDataUrl) return
@@ -2220,9 +2247,7 @@ function EnvironmentLoader() {
     })
     return () => {
       cancelled = true
-      if (envMapRef.current) { envMapRef.current.dispose(); envMapRef.current = null }
-      threeScene.environment = null
-      if (showEnvBgRef.current) threeScene.background = null
+      releaseEnvMap()
       gl.toneMapping = THREE.NoToneMapping
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2236,7 +2261,8 @@ function EnvironmentLoader() {
   // Toggle background without reload
   useEffect(() => {
     if (!threeScene.environment) return
-    threeScene.background = showEnvBackground ? threeScene.environment : null
+    if (showEnvBackground) threeScene.background = threeScene.environment
+    else if (threeScene.background === threeScene.environment) threeScene.background = null
   }, [showEnvBackground, threeScene])
 
   return null

@@ -100,7 +100,7 @@ export function isVisible(
       if (!matches) return false
     }
     if (cond.notEqual !== undefined) {
-      if (depVal === cond.notEqual) return false
+      if (depVal == cond.notEqual) return false
     }
     return true
   })

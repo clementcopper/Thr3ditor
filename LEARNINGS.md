@@ -47,6 +47,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Scale on Transform hidden when path port connected (`visibleWhenPortDisconnected: 'path'` on option).
 - Loops are refused in `isValidConnection` (`createsCycle`) — compiler and evaluator recurse without a visited set.
 - One cable per input; only `mesh`/`light` inputs collect many — `connectEdge` in `type-system.ts`.
+- `visibleWhen` `equal` and `notEqual` both compare loosely — select values arrive as `'0'` or `0`.
 
 ## Viewport, Camera & Gizmos
 
@@ -75,6 +76,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Live evaluator must NOT compute euler for pathLookAhead — only CameraPathLookAhead handles orientation.
 - Circle path: DO NOT clamp pathProgress — `evaluatePathPosition` wraps via `((t % 1) + 1) % 1`.
 - Circle path `t=0` starts at +Z axis (π/2 offset in `evaluatePathPosition`).
+- Texture effect key carries the image (`dataUrlKey`), not only the node id — else a swapped image never reloads.
+- Custom GLSL `uTime` reads `animation-store.elapsed`, never the R3F clock (ignores pause and scrubber).
 
 ## Lights & Environment
 
@@ -83,6 +86,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Area Light editor visual: custom LineSegments + Line (RectAreaLightHelper has unwanted BackSide mesh).
 - HDR IBL: `RGBELoader` + `PMREMGenerator.fromEquirectangular()` → `scene.environment`; `environmentIntensity` (r163+).
 - `EnvironmentLoader` background: use `showEnvBgRef` (ref, not closure) to avoid stale value in cleanup.
+- `EnvironmentLoader` clears `scene.background` only while it is the env texture — `<color>` attaches before effects.
+- Light port names differ from compiled props (`areaWidth` → `width`): map via `LIGHT_PORT_TO_PROP` in LiveEvaluator.
 
 ## Geometry
 
@@ -141,6 +146,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `SliderControl`: drag-bar (`flex-1`) + text input (`w-12`) in one row — drag-only, no click-to-edit toggle.
 - `ColorControl`: R/G/B/A are inline `ChannelSlider` sub-components; HEX `w-[66px]`; dropdown `left-0 right-0`.
 - `react-colorful` pointer CSS overrides must go in `index.css` — Tailwind arbitrary variants don't apply.
+- SliderControl Escape: set `cancelEdit` before `blur()` — blur runs `commitEdit` with the typed text.
 
 ## Panels & Layout
 

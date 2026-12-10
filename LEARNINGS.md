@@ -21,6 +21,10 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `snapshot()` in properties: use `() => useGraphStore.getState().snapshot()`, not hook selector (stale ref).
 - SelectControl stores values as strings ('0','1','2') — use `Number(props.X ?? 0)`, never `(props.X as number)`.
 - Color node defaults must be RGBA arrays `[r,g,b,a]` (0–1), never hex — compiler converts via `rgbaToHex6`.
+- Several graph changes in one action: `snapshot()` once, then `setGraph(nodes, edges)` — `addNode`/`addEdge` snapshot each.
+- `updateNodeData` never snapshots — gizmo write-back and any new caller call `snapshot()` first.
+- Opening a project: `setGraph` + `resetHistory()` + clear selection, or Cmd+Z returns to the old project.
+- Continuous controls (text area, ramp stop) use `handleChange(…, 'burst')`: one undo step per 500 ms burst.
 
 ## Graph & Nodes (ReactFlow)
 
@@ -41,6 +45,11 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `linkedPath: true` on PropertyDef → shows live evaluator value when `path` input port connected.
 - `linkedPath: true` shows real world position (`evaluatePathPosition` result), NOT the Transform offset.
 - Scale on Transform hidden when path port connected (`visibleWhenPortDisconnected: 'path'` on option).
+- Loops are refused in `isValidConnection` (`createsCycle`) — compiler and evaluator recurse without a visited set.
+- One cable per input; only `mesh`/`light` inputs collect many — `connectEdge` in `type-system.ts`.
+- `visibleWhen` `equal` and `notEqual` both compare loosely — select values arrive as `'0'` or `0`.
+- A port hidden by a property change loses its cables: `portsHiddenByChange` in `PropertiesPanel.handleChange`.
+- Mesh node has no position fields — Position/Rotation/Scale live on Transform nodes only (PATTERNS.md).
 
 ## Viewport, Camera & Gizmos
 
@@ -69,6 +78,14 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Live evaluator must NOT compute euler for pathLookAhead — only CameraPathLookAhead handles orientation.
 - Circle path: DO NOT clamp pathProgress — `evaluatePathPosition` wraps via `((t % 1) + 1) % 1`.
 - Circle path `t=0` starts at +Z axis (π/2 offset in `evaluatePathPosition`).
+- Texture effect key carries the image (`dataUrlKey`), not only the node id — else a swapped image never reloads.
+- Custom GLSL `uTime` reads `animation-store.elapsed`, never the R3F clock (ignores pause and scrubber).
+- LiveEvaluator's early exit stays open for a Path behind Transform nodes — its position is set at runtime.
+- A material or geometry from `useMemo` mounted via `<primitive>` needs `useDisposeOnChange` — R3F never frees primitives.
+- LiveEvaluator sets `changed` only when a value differs — an unconditional flag re-rendered both viewports at 60 fps.
+- Mesh textures are disposed on unmount via `loadedTexturesRef`; a new slot set frees the previous one.
+- Transform chains: LiveEvaluator sums via `evaluateTransformChain`, never overwrites the compiled sum with one port value.
+- Gizmo write-back adds the drag to the node's own value (`gizmoWriteBack`) — the world value double-counts other Transforms.
 
 ## Lights & Environment
 
@@ -77,6 +94,9 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Area Light editor visual: custom LineSegments + Line (RectAreaLightHelper has unwanted BackSide mesh).
 - HDR IBL: `RGBELoader` + `PMREMGenerator.fromEquirectangular()` → `scene.environment`; `environmentIntensity` (r163+).
 - `EnvironmentLoader` background: use `showEnvBgRef` (ref, not closure) to avoid stale value in cleanup.
+- `EnvironmentLoader` clears `scene.background` only while it is the env texture — `<color>` attaches before effects.
+- Light port names differ from compiled props (`areaWidth` → `width`): map via `LIGHT_PORT_TO_PROP` in LiveEvaluator.
+- Light target lookup covers `scene.meshes` and `scene.gltfObjects` — the Target picker offers both.
 
 ## Geometry
 
@@ -101,6 +121,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - glTF Expand: store `matrixWorld` (16 floats) in gltf-mesh node data → `geo.applyMatrix4()` on clone.
 - glTF Expand transparency: `MeshPhysicalMaterial.transmission > 0` → `transparent: true, opacity: 1 - transmission`.
 - Multi-file glTF Expand: `extraFiles` through node data → compiler → geometrySource → loadGltfGeometries manager.
+- GltfObject: a cleared file removes `loadedRef` from the group — the node stays compiled without a file.
+- A glTF scene taken off screen (replaced, cleared, unmounted) goes through `disposeObject3D`.
 
 ## Shader Graph & GLSL
 
@@ -117,11 +139,14 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Bevel neighbour sampling: eps=0.15 in noise-space (post-scale), 6 samples (±x±y±z), 1-octave FBM.
 - GLSL `if (uniform > threshold)` in vertex shader: zero-cost branch when uniform=0 — all warps same path.
 - Shader Pattern aspect fix: `scaleY = scale / uAspect` → square cells; `scale` = columns, rows auto-adjust.
-- Triplanar for seamless sphere dots: sample XY/XZ/YZ, blend by `abs(normalize(pos))`; `vPosition` fallback.
+- Planned, not built: triplanar for sphere dots — sample XY/XZ/YZ, blend by `abs(normalize(pos))`; `vPosition` fallback.
 - `timeSpeed` default 0 → no animation on existing nodes; `uTime * timeSpeed` fallback when time port free.
 - Noise CanvasTexture: `wrapS = wrapT = RepeatWrapping` + tile at integer scale to eliminate UV seams.
 - Texture Normal mode: input port named `source` (not `texture`) — avoids collision with output port name.
 - Texture Normal `source` port: always visible + auto-switch to mode=2 in onConnect.
+- Vertex pass: each node line goes into `vBody`, `vBodyFunc` and `vBodyUvFunc` — else PBR: undeclared identifier.
+- Vertex pass registers `:color` in `vPortVar` for Noise and Pattern — else a float lands under a vec3 name.
+- Shader Time modes: `shaderTimeLines()` is the one source for fragment and vertex pass.
 
 ## Properties Panel & CSS
 
@@ -134,6 +159,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `SliderControl`: drag-bar (`flex-1`) + text input (`w-12`) in one row — drag-only, no click-to-edit toggle.
 - `ColorControl`: R/G/B/A are inline `ChannelSlider` sub-components; HEX `w-[66px]`; dropdown `left-0 right-0`.
 - `react-colorful` pointer CSS overrides must go in `index.css` — Tailwind arbitrary variants don't apply.
+- SliderControl Escape: set `cancelEdit` before `blur()` — blur runs `commitEdit` with the typed text.
 
 ## Panels & Layout
 

@@ -6,6 +6,8 @@ import {
   useReactFlow,
   useNodesInitialized,
   type Connection,
+  type Node,
+  type Edge,
   type NodeChange,
   type EdgeChange,
   applyNodeChanges,
@@ -18,7 +20,8 @@ import { NodeRenderer } from './NodeRenderer'
 import { DataEdge } from './DataEdge'
 import { NodePalette } from './NodePalette'
 import { getAllNodeDefs, getNodeDef } from '../../graph-engine/node-registry'
-import { canConnect } from '../../graph-engine/type-system'
+import { canConnect, createsCycle, connectEdge } from '../../graph-engine/type-system'
+import type { GraphNode, GraphEdge } from '../../types/node-graph'
 
 type ContextMenu = { screen: { x: number; y: number }; flow: { x: number; y: number } }
 type SelectionBox = { x: number; y: number; w: number; h: number }
@@ -105,8 +108,8 @@ function RightMouseHandler({
           .filter((node) => {
             const nx = node.position.x * zoom + vpX + containerRect.left
             const ny = node.position.y * zoom + vpY + containerRect.top
-            const nw = ((node as any).measured?.width ?? 160) * zoom
-            const nh = ((node as any).measured?.height ?? 80) * zoom
+            const nw = (node.measured?.width ?? 160) * zoom
+            const nh = (node.measured?.height ?? 80) * zoom
             return nx < box.x + box.w && nx + nw > box.x &&
                    ny < box.y + box.h && ny + nh > box.y
           })
@@ -131,7 +134,6 @@ export function NodeEditor() {
   const edges = useGraphStore((s) => s.edges)
   const setNodes = useGraphStore((s) => s.setNodes)
   const setEdges = useGraphStore((s) => s.setEdges)
-  const addEdge = useGraphStore((s) => s.addEdge)
   const updateNodeData = useGraphStore((s) => s.updateNodeData)
   const setSelectedNode = useEditorStore((s) => s.setSelectedNode)
 
@@ -155,20 +157,29 @@ export function NodeEditor() {
 
   const snapshot = useGraphStore((s) => s.snapshot)
 
+  // Deleting a node removes its cables and then the node in the same tick: one undo step for both
+  const removalSnapshotTaken = useRef(false)
+  const snapshotRemoval = useCallback(() => {
+    if (removalSnapshotTaken.current) return
+    removalSnapshotTaken.current = true
+    snapshot()
+    setTimeout(() => { removalSnapshotTaken.current = false }, 0)
+  }, [snapshot])
+
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (changes.some((c) => c.type === 'remove')) snapshot()
-      const updated = applyNodeChanges(changes, nodes as any) as any
+      if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
+      const updated = applyNodeChanges<Node>(changes, nodes) as GraphNode[]
       setNodes(updated)
     },
-    [nodes, setNodes, snapshot],
+    [nodes, setNodes, snapshotRemoval],
   )
 
   const COLOR_RGB_HANDLES = new Set(['r', 'g', 'b'])
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      if (changes.some((c) => c.type === 'remove')) snapshot()
+      if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
       // When a Math→Color.r/g/b edge is removed, clear colorMode if no other Color connections remain
       for (const c of changes) {
         if (c.type !== 'remove') continue
@@ -189,14 +200,14 @@ export function NodeEditor() {
         )
         if (remainingColorEdges.length === 0) updateNodeData(sourceNode.id, { colorMode: false })
       }
-      const updated = applyEdgeChanges(changes, edges as any) as any
+      const updated = applyEdgeChanges<Edge>(changes, edges) as GraphEdge[]
       setEdges(updated)
     },
-    [edges, nodes, setEdges, snapshot, updateNodeData],
+    [edges, nodes, setEdges, snapshotRemoval, updateNodeData],
   )
 
   const isValidConnection = useCallback(
-    (connection: Connection) => {
+    (connection: Connection | Edge) => {
       const sourceNode = nodes.find((n) => n.id === connection.source)
       const targetNode = nodes.find((n) => n.id === connection.target)
       if (!sourceNode || !targetNode) return false
@@ -206,14 +217,21 @@ export function NodeEditor() {
       const sourcePort = sourceDef.outputs.find((p) => p.name === connection.sourceHandle)
       const targetPort = targetDef.inputs.find((p) => p.name === connection.targetHandle)
       if (!sourcePort || !targetPort) return false
-      return canConnect(sourcePort.type, targetPort.type)
+      if (!canConnect(sourcePort.type, targetPort.type)) return false
+      // A loop (or a node onto itself) sends compiler and evaluator into endless recursion
+      return !createsCycle(edges, connection.source, connection.target)
     },
-    [nodes],
+    [nodes, edges],
   )
 
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!isValidConnection(connection)) return
+      const targetType = getNodeDef(nodes.find((n) => n.id === connection.target)?.type ?? '')
+        ?.inputs.find((p) => p.name === connection.targetHandle)?.type
+      if (!targetType) return
+      // One undo step for the whole connection: auto-configuration below + the cable itself
+      snapshot()
       // Auto-switch texture node to Normal mode when connecting to its 'source' port
       if (connection.targetHandle === 'source') {
         const targetNode = nodes.find((n) => n.id === connection.target)
@@ -230,19 +248,20 @@ export function NodeEditor() {
           updateNodeData(connection.source!, { colorMode: true })
         }
       }
-      addEdge({
+      // A single-cable input swaps its old cable for the new one (Scene Output mesh/light keep all)
+      setEdges(connectEdge(useGraphStore.getState().edges, {
         id: `e-${connection.source}-${connection.sourceHandle}-${connection.target}-${connection.targetHandle}`,
         source: connection.source!,
         sourceHandle: connection.sourceHandle!,
         target: connection.target!,
         targetHandle: connection.targetHandle!,
-      })
+      }, targetType))
     },
-    [addEdge, isValidConnection, nodes, updateNodeData],
+    [setEdges, snapshot, isValidConnection, nodes, updateNodeData],
   )
 
   const onNodeClick = useCallback(
-    (_: React.MouseEvent, node: any) => { setSelectedNode(node.id) },
+    (_: React.MouseEvent, node: Node) => { setSelectedNode(node.id) },
     [setSelectedNode],
   )
 
@@ -252,14 +271,14 @@ export function NodeEditor() {
   }, [setSelectedNode])
 
   // Alt+drag: record origin on drag start; also snapshot for undo
-  const onNodeDragStart = useCallback((e: React.MouseEvent, node: any) => {
+  const onNodeDragStart = useCallback((e: React.MouseEvent, node: Node) => {
     useGraphStore.getState().snapshot()
     if (!e.altKey) return
     altDragOrigin.current = { nodeId: node.id, position: { ...node.position } }
   }, [])
 
   // Alt+drag: on release — snap original back, place fresh duplicate at drop position
-  const onNodeDragStop = useCallback((_e: React.MouseEvent, node: any) => {
+  const onNodeDragStop = useCallback((_e: React.MouseEvent, node: Node) => {
     if (!altDragOrigin.current || altDragOrigin.current.nodeId !== node.id) return
     const { position: origin } = altDragOrigin.current
     altDragOrigin.current = null
@@ -270,7 +289,7 @@ export function NodeEditor() {
       ...cur.filter(n => n.id !== node.id),
       { ...cur.find(n => n.id === node.id)!, position: origin },
       // Fresh duplicate at drop position (no edges)
-      { id: `n${Date.now()}`, type: node.type, position: { ...node.position }, data: { ...node.data } },
+      { id: `n${Date.now()}`, type: node.type ?? '', position: { ...node.position }, data: { ...node.data } },
     ])
   }, [])
 
@@ -291,14 +310,14 @@ export function NodeEditor() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <ReactFlow
-        nodes={nodes as any}
-        edges={edges as any}
+        nodes={nodes}
+        edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
-        isValidConnection={isValidConnection as any}
+        isValidConnection={isValidConnection}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
         onNodeDragStart={onNodeDragStart}

@@ -104,7 +104,7 @@ Node-basierter 3D/2D Visual Editor für das Web. Ziel: Animierte Szenen mit Geom
 ### Nächste Schritte
 | Kategorie | Nodes | Zweck |
 |---|---|---|
-| Shader (Visual Graph) | Time-Modes (ease-in/ease-out) | Ungleichmäßigen Zeitverlauf |
+| Shader (Visual Graph) | Pattern Triplanar-Projektion | Punkte ohne Naht auf der Kugel |
 
 ### Längerfristig
 | Kategorie | Nodes |
@@ -166,7 +166,6 @@ src/
     properties/
       controls/
         TextAreaControl.tsx
-    tool/controls/                    # separates, vereinfachtes Control-Set — nicht mit properties/controls verwechseln
     landing/                          # leer, Phase 6
 
   export/templates/                   # leer, Phase 6
@@ -236,7 +235,7 @@ Shader Color konsolidiert (shader/color mit Color/Mix/Ramp-Modes, value+alpha-Ou
 - Nodes: UV, Time, Mouse, Position, Noise (fBm/Ridged/Voronoi/Worley/Curl 3D), Color (Color/Mix/Ramp), Math, Band, Component, Domain Warp, Output
 - **Shader Color konsolidiert:** shader/color, shader/mix, shader/gradient, shader/colorramp → `shader/color` (Mode: Color / Mix / Ramp). Value-Output (sfloat = Luminanz) für Displacement direkt aus Color-Ramp.
 - **Multi-Output Compiler:** `portVar`-Map für Nodes mit mehreren Output-Typen (color, value, alpha)
-- **ColorControl vereinheitlicht:** Canonical in `properties/controls/`, tool panel re-exportiert
+- **ColorControl vereinheitlicht:** Canonical in `properties/controls/`
 - 3 Rendering-Modes: Unlit (→ Mesh), PBR (→ Material → Mesh), Background (→ Scene Output)
 - Vertex Displacement + Finite-Difference-Normals (eps=0.1, clamp ±1.5)
 - Math: Number/Add/Subtract/Multiply/Sin/Cos/Abs/Clamp/Lerp/Fract
@@ -245,9 +244,10 @@ Shader Color konsolidiert (shader/color mit Color/Mix/Ramp-Modes, value+alpha-Ou
 Ursache: tangent/bitangent-basierte finite differences hatten eine harte Diskontinuität bei abs(normal.y)=0.99. Fix: achsenausgerichtete 3D-Gradientenabtastung (X/Y/Z-Offsets) + Projektion auf Tangentialebene.
 
 ### Shader Graph Erweiterungen 🔜
-- [ ] **Shader Time Node Modes** — ease-in/ease-out, Sawtooth, Square, Bounce usw.
+- [x] **Shader Time Node Modes** — Linear, Sawtooth, Sine, Square, Bounce, Ease In, Ease Out, Ease In-Out; gelten für Farbe und Displacement
 - [x] **Shader Pattern (Dots)** — Grid / Hex / Diagonal Layouts, Softness, Radius, Time-Animation-Port, Mouse-Effects (Attract/Repel/Grow/Shrink mit Radius + Strength), Outputs: Color, Value
 - [x] **Shader Pattern (Lines)** — Angle, Width, Softness, Time-Animation-Port, Outputs: Color, Value
+- [ ] **Shader Pattern Triplanar-Projektion** — `projection` Select (UV / Triplanar) für Dots: auf XY/XZ/YZ abtasten, mit `abs(normalize(vPosition))` mischen. Behebt die Naht am Kugel-Rücken bei Hex und Diagonal. Noch nicht gebaut.
 
 ### 3D Graph Erweiterungen
 - [x] **Time Node Modes** — Linear, Sine, Sawtooth, Square, Bounce, Ease In, Ease Out, Ease In-Out; Speed + Offset Properties; einheitlicher `value`-Output

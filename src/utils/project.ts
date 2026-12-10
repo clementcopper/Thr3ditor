@@ -12,19 +12,21 @@ export function saveProject(nodes: GraphNode[], edges: GraphEdge[], filename = '
   downloadFile(JSON.stringify(data, null, 2), filename, 'application/json')
 }
 
-export function loadProjectFromFile(): Promise<ProjectFile> {
+/** Resolves with the project, or `null` when the file dialog was cancelled. Rejects on an unreadable or invalid file. */
+export function loadProjectFromFile(): Promise<ProjectFile | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = '.3dtr,.json'
+    input.oncancel = () => resolve(null)
     input.onchange = () => {
       const file = input.files?.[0]
-      if (!file) return reject(new Error('No file selected'))
+      if (!file) return resolve(null)
       const reader = new FileReader()
       reader.onload = () => {
         try {
           const data = JSON.parse(reader.result as string) as ProjectFile
-          if (!data.nodes || !data.edges) throw new Error('Invalid project file')
+          if (!Array.isArray(data?.nodes) || !Array.isArray(data?.edges)) throw new Error('Invalid project file')
           resolve(data)
         } catch (e) {
           reject(e)

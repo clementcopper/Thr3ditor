@@ -29,6 +29,8 @@ export function SliderControl({ param, value, onChange, onBeforeChange }: Props)
   const wheelSnapped = useRef(false)
   const wheelIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Escape blurs the field; the blur handler must then restore the value, not commit the typed text
+  const cancelEdit = useRef(false)
   const sliderRef = useRef<HTMLDivElement>(null)
 
   // Sync text display when value changes externally (not while user is typing)
@@ -38,6 +40,11 @@ export function SliderControl({ param, value, onChange, onBeforeChange }: Props)
 
   const commitEdit = useCallback(() => {
     inputFocused.current = false
+    if (cancelEdit.current) {
+      cancelEdit.current = false
+      setLocalText(value.toFixed(decimals))
+      return
+    }
     const parsed = parseFloat(localText)
     if (!isNaN(parsed)) {
       onBeforeChange?.()
@@ -122,7 +129,7 @@ export function SliderControl({ param, value, onChange, onBeforeChange }: Props)
           onBlur={commitEdit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); commitEdit() }
-            if (e.key === 'Escape') { setLocalText(value.toFixed(decimals)); inputRef.current?.blur() }
+            if (e.key === 'Escape') { cancelEdit.current = true; inputRef.current?.blur() }
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               e.preventDefault()
               const n = parseFloat(localText)

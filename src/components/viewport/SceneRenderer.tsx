@@ -473,6 +473,7 @@ function ShaderMaterialObject({
     uniforms,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [mp.vertCode, mp.fragCode, uniforms])
+  useDisposeOnChange(mat)
 
   // Track latest mp via ref so useFrame always reads current float values
   // (avoids React render-cycle lag for per-frame animated uniforms)
@@ -487,8 +488,8 @@ function ShaderMaterialObject({
   }, [loadedTextures, mat, uniforms])
 
   // Per-frame: time, mouse, resolution, float inputs
-  useFrame(({ clock, mouse, viewport }) => {
-    uniforms.uTime.value = clock.getElapsedTime()
+  useFrame(({ mouse, viewport }) => {
+    uniforms.uTime.value = useAnimationStore.getState().elapsed
     uniforms.uMouse.value.set(mouse.x * 0.5 + 0.5, mouse.y * 0.5 + 0.5)
     uniforms.uResolution.value.set(viewport.width, viewport.height)
     uniforms.uFloat1.value = (mpRef.current.u1 as number) ?? 0
@@ -551,6 +552,7 @@ function ShaderDisplacementWireframe({
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sg.vertexShader, depthTest])
+  useDisposeOnChange(mat)
 
   useEffect(() => {
     ;(mat.uniforms.uWireColor.value as THREE.Color).set(color)
@@ -614,6 +616,7 @@ function MeshShaderGraphMaterial({ sg }: { sg: NonNullable<CompiledMesh['shaderG
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sg.fragmentShader, sg.vertexShader])
+  useDisposeOnChange(mat)
 
   useEffect(() => {
     for (const [key, entry] of Object.entries(sg.uniforms)) {
@@ -774,6 +777,7 @@ function MeshPBRShaderGraphMaterial({
   useEffect(() => {
     if (matRef && 'current' in matRef) (matRef as React.MutableRefObject<THREE.MeshStandardMaterial | null>).current = mat
   }, [mat, matRef])
+  useDisposeOnChange(mat)
 
   // Update non-shader material props imperatively
   useEffect(() => {
@@ -885,6 +889,8 @@ function BackgroundShader({ bg }: { bg: CompiledBackgroundShader }) {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fragCode])
+  useDisposeOnChange(mat)
+  useDisposeOnChange(geo)
 
   // Live-update node uniform values when properties change (no shader recompile)
   useEffect(() => {
@@ -950,6 +956,35 @@ function BackgroundShader({ bg }: { bg: CompiledBackgroundShader }) {
   )
 }
 
+/** Frees a GPU resource created in `useMemo` when it is replaced or its component unmounts. R3F does not dispose `<primitive>` objects. */
+function useDisposeOnChange(resource: { dispose: () => void } | null | undefined) {
+  useEffect(() => () => { resource?.dispose() }, [resource])
+}
+
+/** Frees geometries, materials and their textures of a loaded model (a glTF scene taken off screen). */
+function disposeObject3D(root: THREE.Object3D) {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh
+    if (!mesh.isMesh) return
+    mesh.geometry?.dispose()
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (!m) continue
+      for (const value of Object.values(m)) if ((value as THREE.Texture | null)?.isTexture) (value as THREE.Texture).dispose()
+      m.dispose()
+    }
+  })
+}
+
+/** Identity of a data URL for an effect key without carrying megabytes: its length plus 512 characters sampled across it. */
+function dataUrlKey(url: string): string {
+  const SAMPLES = 512
+  if (url.length <= SAMPLES) return url
+  const step = url.length / SAMPLES
+  let key = `${url.length}:`
+  for (let i = 0; i < SAMPLES; i++) key += url[Math.floor(i * step)]
+  return key
+}
+
 function MeshObject({
   mesh,
   editorShading,
@@ -973,13 +1008,13 @@ function MeshObject({
     .map(([k, v]) => {
       if (v.normalFrom) {
         const src = v.normalFrom.dataUrl
-          ? `img`
+          ? `img:${dataUrlKey(v.normalFrom.dataUrl)}`
           : v.normalFrom.noiseProps
             ? `n:${v.normalFrom.noiseProps.noiseType}:${v.normalFrom.noiseProps.scale}:${v.normalFrom.noiseProps.detail}:${v.normalFrom.noiseProps.roughness}:${v.normalFrom.noiseProps.resolution}`
             : 'empty'
         return `${k}:normal:${src}:s${v.normalStrength ?? 3}`
       }
-      if (v.dataUrl) return `${k}:img:${v.nodeId}`
+      if (v.dataUrl) return `${k}:img:${v.nodeId}:${dataUrlKey(v.dataUrl)}:${v.flipY === false ? 'noflip' : 'flip'}`
       if (v.noiseProps) return `${k}:n:${v.noiseProps.noiseType}:${v.noiseProps.scale}:${v.noiseProps.detail}:${v.noiseProps.roughness}:${v.noiseProps.resolution}`
       return `${k}:${v.nodeId}`
     })
@@ -1037,6 +1072,10 @@ function MeshObject({
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slotKey])
+  // Free the textures when the mesh is removed (a new slot set already frees the previous one above)
+  const loadedTexturesRef = useRef(loadedTextures)
+  useEffect(() => { loadedTexturesRef.current = loadedTextures }, [loadedTextures])
+  useEffect(() => () => { Object.values(loadedTexturesRef.current).forEach((t) => t.dispose()) }, [])
 
   const matRef = useRef<THREE.MeshStandardMaterial>(null)
   useEffect(() => { if (matRef.current) matRef.current.needsUpdate = true }, [loadedTextures])
@@ -1154,15 +1193,11 @@ function MeshObject({
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
       // Update existing transform node
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
-      } else if (gizmoMode === 'scale') {
-        gs.updateNodeData(transformNode.id, { sx: scale.x, sy: scale.y, sz: scale.z })
-      }
+      gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, mesh.transform, pos, rot, scale))
     } else {
       // Auto-create and insert a new transform node into the chain
       const baseData = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 }
@@ -1181,15 +1216,19 @@ function MeshObject({
       const meshGraphNode = gs.nodes.find((n) => n.id === mesh.id)
       const newId = `transform-${Date.now()}`
 
-      gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (meshGraphNode?.position.x ?? 0) + 220, y: meshGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' })
-      gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle })
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (meshGraphNode?.position.x ?? 0) + 220, y: meshGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' },
+          { id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle },
+        ],
+      )
     }
 
     // Wait 2 frames for the compiler to re-run before re-enabling position sync
@@ -1356,10 +1395,12 @@ function LightObject({
   light,
   isEditorView,
   meshes,
+  gltfObjects,
 }: {
   light: CompiledLight
   isEditorView: boolean
   meshes: import('../../types/node-graph').CompiledMesh[]
+  gltfObjects: CompiledGLTF[]
 }) {
   const lp = light.props
   const color = toThreeColor(lp.color)
@@ -1372,7 +1413,7 @@ function LightObject({
 
   // Resolve directional light target position
   const targetMesh = light.targetNodeId
-    ? meshes.find((m) => m.id === light.targetNodeId)
+    ? meshes.find((m) => m.id === light.targetNodeId) ?? gltfObjects.find((g) => g.id === light.targetNodeId)
     : undefined
   const targetPos: [number, number, number] = targetMesh?.transform.position ?? [0, 0, 0]
 
@@ -1535,7 +1576,8 @@ function LightObject({
     if (controls) (controls as unknown as { enabled: boolean }).enabled = true
     if (!groupRef.current) return
     const p = groupRef.current.position
-    // Update graph store (triggers recompile for persistence)
+    // Update graph store (triggers recompile for persistence) — one undo step per drag
+    useGraphStore.getState().snapshot()
     updateNodeData(light.id, { positionX: p.x, positionY: p.y, positionZ: p.z })
     // Also update scene store directly to avoid snap-back before compiler runs
     const scene = useSceneStore.getState().scene
@@ -1626,7 +1668,11 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
   const setSelectedNode = useEditorStore((s) => s.setSelectedNode)
   const gizmoMode = useEditorStore((s) => s.gizmoMode)
   const isSelected = selectedNodeId === camera.nodeId
-  const { controls } = useThree()
+  const getThree = useThree((s) => s.get)
+  const setOrbitEnabled = (enabled: boolean) => {
+    const controls = getThree().controls as { enabled: boolean } | null
+    if (controls) controls.enabled = enabled
+  }
 
   const DEG2RAD = Math.PI / 180
   const RAD2DEG = 180 / Math.PI
@@ -1656,17 +1702,19 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
 
   function handleDragStart() {
     isDragging.current = true
-    if (controls) (controls as unknown as { enabled: boolean }).enabled = false
+    setOrbitEnabled(false)
   }
 
   function handleDragEnd() {
-    if (controls) (controls as unknown as { enabled: boolean }).enabled = true
+    setOrbitEnabled(true)
     if (!groupRef.current) return
     const p = groupRef.current.position
     const r = groupRef.current.rotation
     const gs = useGraphStore.getState()
     const scene = useSceneStore.getState().scene
 
+    // One undo step per gizmo drag
+    gs.snapshot()
     if (gizmoMode === 'translate') {
       gs.updateNodeData(camera.nodeId, { positionX: p.x, positionY: p.y, positionZ: p.z })
       if (scene.camera) {
@@ -1731,6 +1779,93 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
  * LiveEvaluator runs inside the R3F render loop.
  * Evaluates dynamic float connections and updates the compiled scene.
  */
+/**
+ * Values for the Transform node a gizmo drag writes to: the node's own value plus what the drag
+ * changed (`chain` is the summed chain the object showed before the drag). Writing the object's
+ * whole position into one node counted every other Transform of the same kind twice.
+ */
+function gizmoWriteBack(
+  gizmoMode: 'translate' | 'rotate' | 'scale',
+  own: Record<string, unknown>,
+  chain: { position: number[]; rotation: number[]; scale: number[] },
+  pos: THREE.Vector3,
+  rot: THREE.Euler,
+  scale: THREE.Vector3,
+): Record<string, number> {
+  const RAD2DEG = 180 / Math.PI
+  const num = (v: unknown, fallback: number) => (typeof v === 'number' ? v : fallback)
+  if (gizmoMode === 'translate') {
+    return {
+      tx: num(own.tx, 0) + pos.x - chain.position[0],
+      ty: num(own.ty, 0) + pos.y - chain.position[1],
+      tz: num(own.tz, 0) + pos.z - chain.position[2],
+    }
+  }
+  if (gizmoMode === 'rotate') {
+    return {
+      rx: num(own.rx, 0) + (rot.x - chain.rotation[0]) * RAD2DEG,
+      ry: num(own.ry, 0) + (rot.y - chain.rotation[1]) * RAD2DEG,
+      rz: num(own.rz, 0) + (rot.z - chain.rotation[2]) * RAD2DEG,
+    }
+  }
+  const ratio = (now: number, before: number) => (before !== 0 ? now / before : now)
+  return {
+    sx: num(own.sx, 1) * ratio(scale.x, chain.scale[0]),
+    sy: num(own.sy, 1) * ratio(scale.y, chain.scale[1]),
+    sz: num(own.sz, 1) * ratio(scale.z, chain.scale[2]),
+  }
+}
+
+/**
+ * Position / rotation (radians) / scale of a Transform chain, summed the way the compiler's
+ * `resolveTransformChain` does, with float ports on the Transform nodes evaluated live.
+ */
+function evaluateTransformChain(
+  transformIds: string[],
+  nodes: import('../../types/node-graph').GraphNode[],
+  edges: import('../../types/node-graph').GraphEdge[],
+  ctx: Parameters<typeof evaluateFloatPort>[4],
+  cache: Parameters<typeof evaluateFloatPort>[5],
+): { position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] } {
+  const position: [number, number, number] = [0, 0, 0]
+  const rotation: [number, number, number] = [0, 0, 0]
+  const scale: [number, number, number] = [1, 1, 1]
+  const DEG2RAD = Math.PI / 180
+  const defaults = getNodeDef('transform')?.defaults ?? {}
+  for (const id of transformIds) {
+    const node = nodes.find((n) => n.id === id)
+    if (!node) continue
+    const props = { ...defaults, ...node.data }
+    const mode = Number(props.mode ?? 0)
+    const keys = mode === 0 ? ['tx', 'ty', 'tz'] : mode === 1 ? ['rx', 'ry', 'rz'] : ['sx', 'sy', 'sz']
+    const v = keys.map((k) => (props[k] as number) ?? (mode === 2 ? 1 : 0))
+    for (const edge of edges) {
+      if (edge.target !== id) continue
+      const axis = edge.targetHandle === 'x' ? 0 : edge.targetHandle === 'y' ? 1 : edge.targetHandle === 'z' ? 2 : -1
+      if (axis < 0) continue
+      const src = nodes.find((n) => n.id === edge.source)
+      if (!src || (src.type !== 'time' && src.type !== 'math' && src.type !== 'input')) continue
+      const val = evaluateFloatPort(src.id, edge.sourceHandle, nodes, edges, ctx, cache)
+      if (val !== undefined) v[axis] = val
+    }
+    for (let i = 0; i < 3; i++) {
+      if (mode === 0) position[i] += v[i]
+      else if (mode === 1) rotation[i] += v[i] * DEG2RAD
+      else scale[i] *= v[i]
+    }
+  }
+  return { position, rotation, scale }
+}
+
+/** Light input ports that carry the node's property name → the key `normalizeLightProps` (compiler) hands to LightObject. */
+const LIGHT_PORT_TO_PROP: Record<string, string> = {
+  areaWidth: 'width',
+  areaHeight: 'height',
+  areaRotX: 'rotationX',
+  areaRotY: 'rotationY',
+  areaRotZ: 'rotationZ',
+}
+
 function LiveEvaluator() {
   const mouseRef = useRef({ x: 0, y: 0 })
   const lastStoreUpdate = useRef(0)
@@ -1791,6 +1926,8 @@ function LiveEvaluator() {
       (n) => n.type === 'time' || n.type === 'input' || n.type === 'math',
     )
     const hasPath = !!scene.camera?.pathNodeId || scene.lights.some((l) => l.pathNodeId)
+      // a Path behind Transform nodes gets its position below — without this it is drawn at the origin
+      || scene.paths.some((p) => (p.transformNodeIds ?? []).length > 0)
     if (!hasDynamic && !hasPath) {
       // Still update evaluator store for edge labels + color previews even when no dynamic nodes
       const now = performance.now()
@@ -1804,6 +1941,7 @@ function LiveEvaluator() {
     let changed = false
     const newMeshes = scene.meshes.map((mesh) => {
       let meshChanged = false
+      let chainAnimated = false
       const matProps = { ...mesh.materialProps }
       const geoProps = { ...mesh.geometryProps }
       const transform = { ...mesh.transform }
@@ -1855,28 +1993,16 @@ function LiveEvaluator() {
         } else if (targetNode.type === 'geometry') {
           if (mesh.geometryProps[edge.targetHandle] !== val) { geoProps[edge.targetHandle] = val; meshChanged = true }
         } else if (targetNode.type === 'transform') {
-          const targetDef = getNodeDef(targetNode.type)
-          const targetProps = { ...(targetDef?.defaults ?? {}), ...targetNode.data }
-          const mode = (targetProps.mode as number) ?? 0
-          const prop = edge.targetHandle
+          chainAnimated = true
+        }
+      }
 
-          if (mode === 0) {
-            // Translate
-            if (prop === 'x' && transform.position[0] !== val) { transform.position = [...transform.position]; transform.position[0] = val; meshChanged = true }
-            if (prop === 'y' && transform.position[1] !== val) { transform.position = [...transform.position]; transform.position[1] = val; meshChanged = true }
-            if (prop === 'z' && transform.position[2] !== val) { transform.position = [...transform.position]; transform.position[2] = val; meshChanged = true }
-          } else if (mode === 1) {
-            // Rotate
-            const DEG2RAD = Math.PI / 180
-            if (prop === 'x' && transform.rotation[0] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[0] = val * DEG2RAD; meshChanged = true }
-            if (prop === 'y' && transform.rotation[1] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[1] = val * DEG2RAD; meshChanged = true }
-            if (prop === 'z' && transform.rotation[2] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[2] = val * DEG2RAD; meshChanged = true }
-          } else if (mode === 2) {
-            // Scale
-            if (prop === 'x' && transform.scale[0] !== val) { transform.scale = [...transform.scale]; transform.scale[0] = val; meshChanged = true }
-            if (prop === 'y' && transform.scale[1] !== val) { transform.scale = [...transform.scale]; transform.scale[1] = val; meshChanged = true }
-            if (prop === 'z' && transform.scale[2] !== val) { transform.scale = [...transform.scale]; transform.scale[2] = val; meshChanged = true }
-          }
+      // A float port on a Transform node replaces that node's own value; the chain is summed as the
+      // compiler sums it (an overwrite here dropped every other Transform of the same kind)
+      if (chainAnimated) {
+        const live = evaluateTransformChain(mesh.transformNodeIds, nodes, edges, ctx, cache)
+        for (const key of ['position', 'rotation', 'scale'] as const) {
+          if (live[key].some((x, i) => x !== transform[key][i])) { transform[key] = live[key]; meshChanged = true }
         }
       }
 
@@ -1898,7 +2024,7 @@ function LiveEvaluator() {
 
       if (meshChanged) {
         changed = true
-        return { ...mesh, materialProps: matProps, geometryProps: geoProps, transform: transform as any }
+        return { ...mesh, materialProps: matProps, geometryProps: geoProps, transform }
       }
       return mesh
     })
@@ -1927,6 +2053,7 @@ function LiveEvaluator() {
     // Evaluate float inputs on gltf object transform nodes
     const newGltfObjects = scene.gltfObjects.map((gltf) => {
       let gltfChanged = false
+      let chainAnimated = false
       const transform = { ...gltf.transform }
 
       const ownedNodeIds = new Set([gltf.id, ...gltf.transformNodeIds])
@@ -1943,31 +2070,19 @@ function LiveEvaluator() {
 
         const targetNode = nodes.find((n) => n.id === edge.target)
         if (!targetNode || targetNode.type !== 'transform') continue
+        chainAnimated = true
+      }
 
-        const targetDef = getNodeDef(targetNode.type)
-        const targetProps = { ...(targetDef?.defaults ?? {}), ...targetNode.data }
-        const mode = (targetProps.mode as number) ?? 0
-        const prop = edge.targetHandle
-
-        if (mode === 0) {
-          if (prop === 'x' && transform.position[0] !== val) { transform.position = [...transform.position]; transform.position[0] = val; gltfChanged = true }
-          if (prop === 'y' && transform.position[1] !== val) { transform.position = [...transform.position]; transform.position[1] = val; gltfChanged = true }
-          if (prop === 'z' && transform.position[2] !== val) { transform.position = [...transform.position]; transform.position[2] = val; gltfChanged = true }
-        } else if (mode === 1) {
-          const DEG2RAD = Math.PI / 180
-          if (prop === 'x' && transform.rotation[0] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[0] = val * DEG2RAD; gltfChanged = true }
-          if (prop === 'y' && transform.rotation[1] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[1] = val * DEG2RAD; gltfChanged = true }
-          if (prop === 'z' && transform.rotation[2] !== val * DEG2RAD) { transform.rotation = [...transform.rotation]; transform.rotation[2] = val * DEG2RAD; gltfChanged = true }
-        } else if (mode === 2) {
-          if (prop === 'x' && transform.scale[0] !== val) { transform.scale = [...transform.scale]; transform.scale[0] = val; gltfChanged = true }
-          if (prop === 'y' && transform.scale[1] !== val) { transform.scale = [...transform.scale]; transform.scale[1] = val; gltfChanged = true }
-          if (prop === 'z' && transform.scale[2] !== val) { transform.scale = [...transform.scale]; transform.scale[2] = val; gltfChanged = true }
+      if (chainAnimated) {
+        const live = evaluateTransformChain(gltf.transformNodeIds, nodes, edges, ctx, cache)
+        for (const key of ['position', 'rotation', 'scale'] as const) {
+          if (live[key].some((x, i) => x !== transform[key][i])) { transform[key] = live[key]; gltfChanged = true }
         }
       }
 
       if (gltfChanged) {
         changed = true
-        return { ...gltf, transform: transform as any }
+        return { ...gltf, transform }
       }
       return gltf
     })
@@ -1991,9 +2106,12 @@ function LiveEvaluator() {
 
         if (edge.targetHandle === 'pathProgress') {
           pathProgress = val
-        } else if (light.props[edge.targetHandle as string] !== val) {
-          props[edge.targetHandle] = val
-          lightChanged = true
+        } else {
+          const key = LIGHT_PORT_TO_PROP[edge.targetHandle] ?? edge.targetHandle
+          if (light.props[key] !== val) {
+            props[key] = val
+            lightChanged = true
+          }
         }
       }
 
@@ -2042,15 +2160,16 @@ function LiveEvaluator() {
         const val = evaluateFloatPort(sourceNode.id, edge.sourceHandle, nodes, edges, ctx, cache)
         if (val === undefined) continue
 
-        camChanged = true
+        // Only a value that differs is a change — a constant Number on a camera port
+        // used to push a new scene (and re-render both viewports) every frame
         switch (edge.targetHandle) {
-          case 'positionX': camPos[0] = val; break
-          case 'positionY': camPos[1] = val; break
-          case 'positionZ': camPos[2] = val; break
-          case 'rotationX': camRot[0] = val; break
-          case 'rotationY': camRot[1] = val; break
-          case 'rotationZ': camRot[2] = val; break
-          case 'fov': camFov = val; break
+          case 'positionX': if (camPos[0] !== val) { camPos[0] = val; camChanged = true } break
+          case 'positionY': if (camPos[1] !== val) { camPos[1] = val; camChanged = true } break
+          case 'positionZ': if (camPos[2] !== val) { camPos[2] = val; camChanged = true } break
+          case 'rotationX': if (camRot[0] !== val) { camRot[0] = val; camChanged = true } break
+          case 'rotationY': if (camRot[1] !== val) { camRot[1] = val; camChanged = true } break
+          case 'rotationZ': if (camRot[2] !== val) { camRot[2] = val; camChanged = true } break
+          case 'fov': if (camFov !== val) { camFov = val; camChanged = true } break
           case 'pathProgress':
             if (scene.camera!.pathNodeId && scene.camera!.pathProgress !== val) {
               newCamera = { ...(newCamera ?? scene.camera!), pathProgress: val }
@@ -2071,8 +2190,8 @@ function LiveEvaluator() {
         if (camPath) {
           const t = newCamera.pathProgress ?? 0
           const pos = evaluatePathPosition(camPath, t)
-          let pathCamChanged = pos[0] !== newCamera.position[0] || pos[1] !== newCamera.position[1] || pos[2] !== newCamera.position[2]
-          let pathRot: [number, number, number] = newCamera.rotation
+          const pathCamChanged = pos[0] !== newCamera.position[0] || pos[1] !== newCamera.position[1] || pos[2] !== newCamera.position[2]
+          const pathRot: [number, number, number] = newCamera.rotation
 
           // pathLookAhead orientation is handled entirely by CameraPathLookAhead
           // in CameraView.tsx via per-frame quaternion override. Do NOT compute or
@@ -2181,14 +2300,19 @@ function EnvironmentLoader() {
   const showEnvBgRef = useRef(showEnvBackground)
   useEffect(() => { showEnvBgRef.current = showEnvBackground }, [showEnvBackground])
 
+  // The background is ours only while it is the env texture. The <color> that CameraBackground /
+  // EditorBackground attach when the HDR background is off is already in place when these effects
+  // run — clearing it here left the canvas transparent.
+  function releaseEnvMap() {
+    const tex = envMapRef.current
+    if (tex && threeScene.background === tex) threeScene.background = null
+    if (tex) { tex.dispose(); envMapRef.current = null }
+    threeScene.environment = null
+  }
+
   // Load / reload when file changes
   useEffect(() => {
-    if (envMapRef.current) { envMapRef.current.dispose(); envMapRef.current = null }
-    threeScene.environment = null
-    // Only clear background when EnvironmentLoader owns it (showEnvBackground active).
-    // When showEnvBackground is off, the declarative <color> element in CameraBackground /
-    // EditorBackground owns the background — don't interfere.
-    if (showEnvBgRef.current) threeScene.background = null
+    releaseEnvMap()
     gl.toneMapping = THREE.NoToneMapping
     gl.toneMappingExposure = 1
     if (!envMapDataUrl) return
@@ -2211,9 +2335,7 @@ function EnvironmentLoader() {
     })
     return () => {
       cancelled = true
-      if (envMapRef.current) { envMapRef.current.dispose(); envMapRef.current = null }
-      threeScene.environment = null
-      if (showEnvBgRef.current) threeScene.background = null
+      releaseEnvMap()
       gl.toneMapping = THREE.NoToneMapping
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2227,7 +2349,8 @@ function EnvironmentLoader() {
   // Toggle background without reload
   useEffect(() => {
     if (!threeScene.environment) return
-    threeScene.background = showEnvBackground ? threeScene.environment : null
+    if (showEnvBackground) threeScene.background = threeScene.environment
+    else if (threeScene.background === threeScene.environment) threeScene.background = null
   }, [showEnvBackground, threeScene])
 
   return null
@@ -2316,7 +2439,12 @@ function GltfObject({
 
   // Load GLB/GLTF only when fileDataUrl changes
   useEffect(() => {
-    if (!gltf.fileDataUrl || !groupRef.current) return
+    if (!groupRef.current) return
+    if (!gltf.fileDataUrl) {
+      // File cleared: take the previous model off screen
+      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); disposeObject3D(loadedRef.current); loadedRef.current = null }
+      return
+    }
     let cancelled = false
 
     const manager = new THREE.LoadingManager()
@@ -2333,7 +2461,7 @@ function GltfObject({
     const loader = new GLTFLoader(manager)
     loader.load(gltf.fileDataUrl, (result) => {
       if (cancelled || !groupRef.current) return
-      if (loadedRef.current) groupRef.current.remove(loadedRef.current)
+      if (loadedRef.current) { groupRef.current.remove(loadedRef.current); disposeObject3D(loadedRef.current) }
 
       // Compute raw bbox BEFORE adding to parent — keeps it in scene-local space
       result.scene.position.set(0, 0, 0)
@@ -2356,6 +2484,8 @@ function GltfObject({
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf.fileDataUrl])
+  // Free the model when the glTF node is removed
+  useEffect(() => () => { if (loadedRef.current) { disposeObject3D(loadedRef.current); loadedRef.current = null } }, [])
 
   // Re-center without reloading when mode or manual origin changes
   useEffect(() => {
@@ -2414,14 +2544,10 @@ function GltfObject({
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
-      } else if (gizmoMode === 'scale') {
-        gs.updateNodeData(transformNode.id, { sx: scale.x, sy: scale.y, sz: scale.z })
-      }
+      gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, gltf.transform, pos, rot, scale))
     } else {
       const baseData = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 }
       const modeData =
@@ -2438,15 +2564,19 @@ function GltfObject({
       const gltfGraphNode = gs.nodes.find((n) => n.id === gltf.id)
       const newId = `transform-${Date.now()}`
 
-      gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (gltfGraphNode?.position.x ?? 0) + 220, y: gltfGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' })
-      gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle })
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (gltfGraphNode?.position.x ?? 0) + 220, y: gltfGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' },
+          { id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle },
+        ],
+      )
     }
 
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -2542,11 +2672,17 @@ function PathObject({ path }: { path: CompiledPath }) {
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
-      if (gizmoMode === 'translate') {
-        gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
-      } else if (gizmoMode === 'rotate') {
-        gs.updateNodeData(transformNode.id, { rx: rot.x * RAD2DEG, ry: rot.y * RAD2DEG, rz: rot.z * RAD2DEG })
+      if (gizmoMode !== 'scale') {
+        const DEG2RAD = Math.PI / 180
+        const chain = {
+          position: path.position,
+          rotation: ['rotationX', 'rotationY', 'rotationZ'].map((k) => ((path.pathProps[k] as number) ?? 0) * DEG2RAD),
+          scale: [1, 1, 1],
+        }
+        gs.updateNodeData(transformNode.id, gizmoWriteBack(gizmoMode, transformNode.data, chain, pos, rot, groupRef.current.scale))
       }
     } else {
       // Auto-create and insert a new Transform node into the path chain
@@ -2564,17 +2700,19 @@ function PathObject({ path }: { path: CompiledPath }) {
       const pathGraphNode = gs.nodes.find((n) => n.id === path.id)
       const newId = `transform-${Date.now()}`
 
-      if (outEdge) gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (pathGraphNode?.position.x ?? 0) + 220, y: pathGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'path', target: newId, targetHandle: 'path' })
-      if (outEdge) {
-        gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'path', target: outEdge.target, targetHandle: outEdge.targetHandle })
-      }
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (pathGraphNode?.position.x ?? 0) + 220, y: pathGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge?.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'path', target: newId, targetHandle: 'path' },
+          ...(outEdge ? [{ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'path', target: outEdge.target, targetHandle: outEdge.targetHandle }] : []),
+        ],
+      )
     }
 
     requestAnimationFrame(() => requestAnimationFrame(() => { isDragging.current = false }))
@@ -2653,7 +2791,7 @@ export function SceneRenderer({
         <PathObject key={p.id} path={p} />
       ))}
       {scene.lights.map((light) => (
-        <LightObject key={light.id} light={light} isEditorView={isEditorView} meshes={scene.meshes} />
+        <LightObject key={light.id} light={light} isEditorView={isEditorView} meshes={scene.meshes} gltfObjects={scene.gltfObjects} />
       ))}
       {scene.meshes.map((mesh) => (
         <MeshObject key={mesh.id} mesh={mesh} editorShading={editorShading} isEditorView={isEditorView} />

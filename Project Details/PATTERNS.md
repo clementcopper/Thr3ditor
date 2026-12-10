@@ -89,6 +89,8 @@ Verfügbare `VisibleWhenCondition`-Typen:
 - `{ portConnected: 'portName' }` — zeigen wenn Port verbunden
 - `{ uniformFalsy: 'x' }` — zeigen wenn Wert falsy (leer, 0, false)
 
+**Verschwindet ein Port durch einen Moduswechsel, werden seine Kabel gelöscht** (Entscheidung Daniel, 10.12.2026), im selben Undo-Schritt wie der Wechsel. Ein unsichtbares Kabel würde sonst weiter Werte treiben. Implementierung: `portsHiddenByChange` in `type-system.ts`, aufgerufen in `PropertiesPanel.handleChange`.
+
 ---
 
 ## Pattern D — Scene Output: Szenen-weite Einstellungen

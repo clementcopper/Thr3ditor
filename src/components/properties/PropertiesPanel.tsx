@@ -4,7 +4,7 @@ import { useEditorStore } from '../../store/editor-store'
 import { useGraphStore } from '../../store/graph-store'
 import { useEvaluatorStore } from '../../store/evaluator-store'
 import { getNodeDef } from '../../graph-engine/node-registry'
-import { isVisible } from '../../graph-engine/type-system'
+import { isVisible, portsHiddenByChange } from '../../graph-engine/type-system'
 import { SliderControl } from './controls/SliderControl'
 import { ColorControl } from './controls/ColorControl'
 import { ToggleControl } from './controls/ToggleControl'
@@ -14,6 +14,15 @@ import { TextAreaControl } from './controls/TextAreaControl'
 import { ColorRampControl } from './controls/ColorRampControl'
 import { expandGLTFToNodes } from '../../graph-engine/gltf-expand'
 import type { PropertyDef, ColorRampStop } from '../../types/properties'
+
+/** Changes to one property closer together than this are one undo step (typing, dragging a ramp stop). */
+const BURST_IDLE_MS = 500
+let lastBurst = { key: '', at: 0 }
+function snapshotBurst(key: string) {
+  const now = performance.now()
+  if (lastBurst.key !== key || now - lastBurst.at > BURST_IDLE_MS) useGraphStore.getState().snapshot()
+  lastBurst = { key, at: now }
+}
 
 function NodeRefControl({
   prop,
@@ -90,8 +99,22 @@ export function PropertiesPanel() {
     return val !== undefined ? val : prop.default
   }
 
-  const handleChange = (uniform: string, value: unknown, withSnapshot = false) => {
-    if (withSnapshot) snapshot()
+  const handleChange = (uniform: string, value: unknown, withSnapshot: boolean | 'burst' = false) => {
+    if (withSnapshot === 'burst') snapshotBurst(`${node.id}:${uniform}`)
+    else if (withSnapshot) snapshot()
+    // A port that this change hides loses its cables, in the same undo step (PATTERNS.md § Port-Sichtbarkeit)
+    const before = { ...def.defaults, ...node.data }
+    const hidden = portsHiddenByChange(def, before, { ...before, [uniform]: value }, connectedInputPorts)
+    if (hidden.inputs.size > 0 || hidden.outputs.size > 0) {
+      const gs = useGraphStore.getState()
+      const edges = gs.edges.filter((e) =>
+        !(e.target === node.id && hidden.inputs.has(e.targetHandle)) &&
+        !(e.source === node.id && hidden.outputs.has(e.sourceHandle)))
+      if (edges.length !== gs.edges.length) {
+        gs.setGraph(gs.nodes.map((n) => (n.id === node.id ? { ...n, data: { ...n.data, [uniform]: value } } : n)), edges)
+        return
+      }
+    }
     updateNodeData(node.id, { [uniform]: value })
   }
 
@@ -120,20 +143,24 @@ export function PropertiesPanel() {
             <button
               disabled={isExpanding}
               onClick={async () => {
-                if (!window.confirm('Expand to Graph replaces this node with individual mesh/material/texture nodes. This cannot be undone. Continue?')) return
+                if (!window.confirm('Expand to Graph replaces this node with individual mesh/material/texture nodes. Continue?')) return
                 setIsExpanding(true)
                 setExpandError(null)
                 try {
+                  const result = await expandGLTFToNodes(node, useGraphStore.getState().nodes)
+                  // Read the graph again after loading: edits made meanwhile must survive. One undo step.
                   const gs = useGraphStore.getState()
-                  const result = await expandGLTFToNodes(node, gs.nodes)
-                  gs.setNodes([
-                    ...gs.nodes.filter((n) => n.id !== result.nodeToRemove),
-                    ...result.nodesToAdd,
-                  ])
-                  gs.setEdges([
-                    ...gs.edges.filter((e) => e.source !== result.nodeToRemove && e.target !== result.nodeToRemove),
-                    ...result.edgesToAdd,
-                  ])
+                  gs.snapshot()
+                  gs.setGraph(
+                    [
+                      ...gs.nodes.filter((n) => n.id !== result.nodeToRemove),
+                      ...result.nodesToAdd,
+                    ],
+                    [
+                      ...gs.edges.filter((e) => e.source !== result.nodeToRemove && e.target !== result.nodeToRemove),
+                      ...result.edgesToAdd,
+                    ],
+                  )
                 } catch (err) {
                   setExpandError(err instanceof Error ? err.message : 'Expand failed')
                 } finally {
@@ -339,7 +366,7 @@ export function PropertiesPanel() {
                         key={prop.uniform}
                         param={prop}
                         value={(getValue(prop) as string) ?? ''}
-                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                        onChange={(v) => handleChange(prop.uniform, v, 'burst')}
                       />
                     )
                   case 'colorramp':
@@ -348,7 +375,7 @@ export function PropertiesPanel() {
                         key={prop.uniform}
                         param={prop}
                         value={(getValue(prop) as ColorRampStop[]) ?? []}
-                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                        onChange={(v) => handleChange(prop.uniform, v, 'burst')}
                       />
                     )
                   default:

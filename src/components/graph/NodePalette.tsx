@@ -168,7 +168,8 @@ export function NodePalette({ contextMenu, onClose }: Props) {
                 key={label}
                 onClick={() => setActiveFilters((prev) => {
                   const next = new Set(prev)
-                  active ? next.delete(label) : next.add(label)
+                  if (active) next.delete(label)
+                  else next.add(label)
                   return next
                 })}
                 className={`flex-1 h-6 text-[10px] font-medium border transition-colors cursor-pointer ${

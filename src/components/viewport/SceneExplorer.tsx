@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createElement, useState } from 'react'
 import { useGraphStore } from '../../store/graph-store'
 import { useEditorStore } from '../../store/editor-store'
 import { getNodeDef } from '../../graph-engine/node-registry'
@@ -14,11 +14,10 @@ const PATH_TYPE_LABELS = ['Line', 'Circle', 'Arc']
 function NodeIcon({ node, color }: { node: GraphNode; color: string }) {
   const def = getNodeDef(node.type)
   if (!def) return null
-  const Icon = getNodeIcon(node.type, def.category, node.data)
-  return <Icon size={12} weight="fill" color={color} />
+  return createElement(getNodeIcon(node.type, def.category, node.data), { size: 12, weight: 'fill', color })
 }
 
-export function getNodeDisplayName(node: GraphNode): string {
+function getNodeDisplayName(node: GraphNode): string {
   const customLabel = node.data.label as string | undefined
   if (node.type === 'object/mesh') {
     return customLabel ? `Mesh: ${customLabel}` : 'Mesh'

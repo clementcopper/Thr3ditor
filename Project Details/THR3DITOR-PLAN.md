@@ -166,7 +166,6 @@ src/
     properties/
       controls/
         TextAreaControl.tsx
-    tool/controls/                    # separates, vereinfachtes Control-Set — nicht mit properties/controls verwechseln
     landing/                          # leer, Phase 6
 
   export/templates/                   # leer, Phase 6
@@ -236,7 +235,7 @@ Shader Color konsolidiert (shader/color mit Color/Mix/Ramp-Modes, value+alpha-Ou
 - Nodes: UV, Time, Mouse, Position, Noise (fBm/Ridged/Voronoi/Worley/Curl 3D), Color (Color/Mix/Ramp), Math, Band, Component, Domain Warp, Output
 - **Shader Color konsolidiert:** shader/color, shader/mix, shader/gradient, shader/colorramp → `shader/color` (Mode: Color / Mix / Ramp). Value-Output (sfloat = Luminanz) für Displacement direkt aus Color-Ramp.
 - **Multi-Output Compiler:** `portVar`-Map für Nodes mit mehreren Output-Typen (color, value, alpha)
-- **ColorControl vereinheitlicht:** Canonical in `properties/controls/`, tool panel re-exportiert
+- **ColorControl vereinheitlicht:** Canonical in `properties/controls/`
 - 3 Rendering-Modes: Unlit (→ Mesh), PBR (→ Material → Mesh), Background (→ Scene Output)
 - Vertex Displacement + Finite-Difference-Normals (eps=0.1, clamp ±1.5)
 - Math: Number/Add/Subtract/Multiply/Sin/Cos/Abs/Clamp/Lerp/Fract

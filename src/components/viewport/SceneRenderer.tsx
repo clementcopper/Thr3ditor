@@ -1668,7 +1668,11 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
   const setSelectedNode = useEditorStore((s) => s.setSelectedNode)
   const gizmoMode = useEditorStore((s) => s.gizmoMode)
   const isSelected = selectedNodeId === camera.nodeId
-  const { controls } = useThree()
+  const getThree = useThree((s) => s.get)
+  const setOrbitEnabled = (enabled: boolean) => {
+    const controls = getThree().controls as { enabled: boolean } | null
+    if (controls) controls.enabled = enabled
+  }
 
   const DEG2RAD = Math.PI / 180
   const RAD2DEG = 180 / Math.PI
@@ -1698,11 +1702,11 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
 
   function handleDragStart() {
     isDragging.current = true
-    if (controls) (controls as unknown as { enabled: boolean }).enabled = false
+    setOrbitEnabled(false)
   }
 
   function handleDragEnd() {
-    if (controls) (controls as unknown as { enabled: boolean }).enabled = true
+    setOrbitEnabled(true)
     if (!groupRef.current) return
     const p = groupRef.current.position
     const r = groupRef.current.rotation
@@ -2020,7 +2024,7 @@ function LiveEvaluator() {
 
       if (meshChanged) {
         changed = true
-        return { ...mesh, materialProps: matProps, geometryProps: geoProps, transform: transform as any }
+        return { ...mesh, materialProps: matProps, geometryProps: geoProps, transform }
       }
       return mesh
     })
@@ -2078,7 +2082,7 @@ function LiveEvaluator() {
 
       if (gltfChanged) {
         changed = true
-        return { ...gltf, transform: transform as any }
+        return { ...gltf, transform }
       }
       return gltf
     })
@@ -2186,8 +2190,8 @@ function LiveEvaluator() {
         if (camPath) {
           const t = newCamera.pathProgress ?? 0
           const pos = evaluatePathPosition(camPath, t)
-          let pathCamChanged = pos[0] !== newCamera.position[0] || pos[1] !== newCamera.position[1] || pos[2] !== newCamera.position[2]
-          let pathRot: [number, number, number] = newCamera.rotation
+          const pathCamChanged = pos[0] !== newCamera.position[0] || pos[1] !== newCamera.position[1] || pos[2] !== newCamera.position[2]
+          const pathRot: [number, number, number] = newCamera.rotation
 
           // pathLookAhead orientation is handled entirely by CameraPathLookAhead
           // in CameraView.tsx via per-frame quaternion override. Do NOT compute or

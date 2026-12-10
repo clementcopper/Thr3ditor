@@ -38,9 +38,13 @@ export function ColorControl({ param, value, onChange, onBeforeChange, hiddenCha
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [inline, open])
 
-  useEffect(() => {
-    setHexInput(rgbaToHex6(rgba))
-  }, [rgba[0], rgba[1], rgba[2]]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Show the value's hex again whenever the colour changes from outside (React's "adjust state when a prop changes")
+  const valueHex = rgbaToHex6(rgba)
+  const [syncedHex, setSyncedHex] = useState(valueHex)
+  if (syncedHex !== valueHex) {
+    setSyncedHex(valueHex)
+    setHexInput(valueHex)
+  }
 
   const fireBeforeChange = useCallback(() => {
     if (inline) {
@@ -81,14 +85,20 @@ export function ColorControl({ param, value, onChange, onBeforeChange, hiddenCha
     b: Math.round(rgba[2] * 255),
   }
 
-  const channels: { label: string; val: number; param: ParameterDef; onCh: (v: number) => void }[] = [
-    { label: 'R', val: Math.round(rgba[0] * 255), param: makeChannelParam('R', 0, 255),
-      onCh: (v) => { fireBeforeChange(); onChange([v / 255, rgba[1], rgba[2], rgba[3]]) } },
-    { label: 'G', val: Math.round(rgba[1] * 255), param: makeChannelParam('G', 0, 255),
-      onCh: (v) => { fireBeforeChange(); onChange([rgba[0], v / 255, rgba[2], rgba[3]]) } },
-    { label: 'B', val: Math.round(rgba[2] * 255), param: makeChannelParam('B', 0, 255),
-      onCh: (v) => { fireBeforeChange(); onChange([rgba[0], rgba[1], v / 255, rgba[3]]) } },
+  const channels: { label: string; index: 0 | 1 | 2; val: number; param: ParameterDef }[] = [
+    { label: 'R', index: 0, val: Math.round(rgba[0] * 255), param: makeChannelParam('R', 0, 255) },
+    { label: 'G', index: 1, val: Math.round(rgba[1] * 255), param: makeChannelParam('G', 0, 255) },
+    { label: 'B', index: 2, val: Math.round(rgba[2] * 255), param: makeChannelParam('B', 0, 255) },
   ]
+  const handleChannelChange = useCallback(
+    (index: 0 | 1 | 2, v: number) => {
+      fireBeforeChange()
+      const next: [number, number, number, number] = [rgba[0], rgba[1], rgba[2], rgba[3]]
+      next[index] = v / 255
+      onChange(next)
+    },
+    [rgba, onChange, fireBeforeChange],
+  )
 
   const pickerContent = (
     <>
@@ -113,12 +123,12 @@ export function ColorControl({ param, value, onChange, onBeforeChange, hiddenCha
 
       {/* R G B — one SliderControl row each (hidden when port connected) */}
       <div className="flex flex-col gap-1.5">
-        {channels.filter(({ label }) => !hiddenChannels?.has(label.toLowerCase())).map(({ label, val, param: cp, onCh }) => (
+        {channels.filter(({ label }) => !hiddenChannels?.has(label.toLowerCase())).map(({ label, index, val, param: cp }) => (
           <SliderControl
             key={label}
             param={cp}
             value={val}
-            onChange={onCh}
+            onChange={(v) => handleChannelChange(index, v)}
             onBeforeChange={fireBeforeChange}
           />
         ))}

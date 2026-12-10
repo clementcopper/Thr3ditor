@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { createElement, memo } from 'react'
 import { Handle, Position, useEdges, type NodeProps } from '@xyflow/react'
 import { useShallow } from 'zustand/react/shallow'
 import { getNodeDef } from '../../graph-engine/node-registry'
@@ -69,7 +69,7 @@ function NodeRendererInner({ id, type, selected }: NodeProps) {
   const imageFileName = typeof imageFile === 'object' && imageFile ? imageFile.name : undefined
   const imageDataUrl = typeof imageFile === 'object' && imageFile ? imageFile.dataUrl : undefined
 
-  const Icon = getNodeIcon(type ?? '', def.category, nodeData)
+  const icon = createElement(getNodeIcon(type ?? '', def.category, nodeData), { size: 11, weight: 'fill', color: categoryColor })
 
   return (
     <div
@@ -82,7 +82,7 @@ function NodeRendererInner({ id, type, selected }: NodeProps) {
         className="px-3 py-1.5 rounded-t-lg border-b border-border-default flex items-center gap-1.5"
         style={{ backgroundColor: categoryColor + '15'}}
       >
-        <span className="flex items-center shrink-0"><Icon size={11} weight="fill" color={categoryColor} /></span>
+        <span className="flex items-center shrink-0">{icon}</span>
         <span className="text-[11px] font-semibold text-text-primary leading-none">{headerLabel}</span>
       </div>
 

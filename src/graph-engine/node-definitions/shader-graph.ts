@@ -243,14 +243,10 @@ const shaderOutput: NodeDefinition = {
   properties: [
     { type: 'color', uniform: 'defaultColor',      label: 'Color',     default: [0, 0, 0, 1], inline: true,
       visibleWhen: { portDisconnected: 'color' } },
-    { type: 'float', uniform: 'defaultRoughness',  label: 'Roughness', min: 0, max: 1, step: 0.01, default: 0.5,
-      visibleWhen: { portDisconnected: 'roughness' } },
-    { type: 'float', uniform: 'defaultMetalness',  label: 'Metalness', min: 0, max: 1, step: 0.01, default: 0.1,
-      visibleWhen: { portDisconnected: 'metalness' } },
     { type: 'float', uniform: 'displacementScale', label: 'Disp Scale', min: -2, max: 2, step: 0.01, default: 0.2,
       visibleWhen: { portConnected: 'displacement' } },
   ],
-  defaults: { defaultColor: [0, 0, 0, 1], defaultRoughness: 0.5, defaultMetalness: 0.1, displacementScale: 0.2 },
+  defaults: { defaultColor: [0, 0, 0, 1], displacementScale: 0.2 },
 }
 
 const shaderBand: NodeDefinition = {

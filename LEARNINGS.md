@@ -139,7 +139,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Bevel neighbour sampling: eps=0.15 in noise-space (post-scale), 6 samples (±x±y±z), 1-octave FBM.
 - GLSL `if (uniform > threshold)` in vertex shader: zero-cost branch when uniform=0 — all warps same path.
 - Shader Pattern aspect fix: `scaleY = scale / uAspect` → square cells; `scale` = columns, rows auto-adjust.
-- Triplanar for seamless sphere dots: sample XY/XZ/YZ, blend by `abs(normalize(pos))`; `vPosition` fallback.
+- Planned, not built: triplanar for sphere dots — sample XY/XZ/YZ, blend by `abs(normalize(pos))`; `vPosition` fallback.
 - `timeSpeed` default 0 → no animation on existing nodes; `uTime * timeSpeed` fallback when time port free.
 - Noise CanvasTexture: `wrapS = wrapT = RepeatWrapping` + tile at integer scale to eliminate UV seams.
 - Texture Normal mode: input port named `source` (not `texture`) — avoids collision with output port name.

@@ -18,7 +18,7 @@ import { NodeRenderer } from './NodeRenderer'
 import { DataEdge } from './DataEdge'
 import { NodePalette } from './NodePalette'
 import { getAllNodeDefs, getNodeDef } from '../../graph-engine/node-registry'
-import { canConnect } from '../../graph-engine/type-system'
+import { canConnect, createsCycle, connectEdge } from '../../graph-engine/type-system'
 
 type ContextMenu = { screen: { x: number; y: number }; flow: { x: number; y: number } }
 type SelectionBox = { x: number; y: number; w: number; h: number }
@@ -131,7 +131,6 @@ export function NodeEditor() {
   const edges = useGraphStore((s) => s.edges)
   const setNodes = useGraphStore((s) => s.setNodes)
   const setEdges = useGraphStore((s) => s.setEdges)
-  const addEdge = useGraphStore((s) => s.addEdge)
   const updateNodeData = useGraphStore((s) => s.updateNodeData)
   const setSelectedNode = useEditorStore((s) => s.setSelectedNode)
 
@@ -206,14 +205,21 @@ export function NodeEditor() {
       const sourcePort = sourceDef.outputs.find((p) => p.name === connection.sourceHandle)
       const targetPort = targetDef.inputs.find((p) => p.name === connection.targetHandle)
       if (!sourcePort || !targetPort) return false
-      return canConnect(sourcePort.type, targetPort.type)
+      if (!canConnect(sourcePort.type, targetPort.type)) return false
+      // A loop (or a node onto itself) sends compiler and evaluator into endless recursion
+      return !createsCycle(edges, connection.source, connection.target)
     },
-    [nodes],
+    [nodes, edges],
   )
 
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!isValidConnection(connection)) return
+      const targetType = getNodeDef(nodes.find((n) => n.id === connection.target)?.type ?? '')
+        ?.inputs.find((p) => p.name === connection.targetHandle)?.type
+      if (!targetType) return
+      // One undo step for the whole connection: auto-configuration below + the cable itself
+      snapshot()
       // Auto-switch texture node to Normal mode when connecting to its 'source' port
       if (connection.targetHandle === 'source') {
         const targetNode = nodes.find((n) => n.id === connection.target)
@@ -230,15 +236,16 @@ export function NodeEditor() {
           updateNodeData(connection.source!, { colorMode: true })
         }
       }
-      addEdge({
+      // A single-cable input swaps its old cable for the new one (Scene Output mesh/light keep all)
+      setEdges(connectEdge(useGraphStore.getState().edges, {
         id: `e-${connection.source}-${connection.sourceHandle}-${connection.target}-${connection.targetHandle}`,
         source: connection.source!,
         sourceHandle: connection.sourceHandle!,
         target: connection.target!,
         targetHandle: connection.targetHandle!,
-      })
+      }, targetType))
     },
-    [addEdge, isValidConnection, nodes, updateNodeData],
+    [setEdges, snapshot, isValidConnection, nodes, updateNodeData],
   )
 
   const onNodeClick = useCallback(

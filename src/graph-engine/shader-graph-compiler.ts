@@ -424,7 +424,7 @@ export function compileShaderGraph(
         const scaleIn = resolvedInput(id, 'scale')
         const scaleExpr = scaleIn ?? makeFloatUniform(node, 'scale', i)
         const timeIn = resolvedInput(id, 'time')
-        const timeExpr = timeIn ?? makeFloatUniform(node, 'timeSpeed', i)
+        const timeExpr = timeIn ?? `(uTime * ${makeFloatUniform(node, 'timeSpeed', i)})`
         const seedIn = resolvedInput(id, 'seed')
         const seedExpr = seedIn ?? makeFloatUniform(node, 'seed', i)
         const detailU = makeFloatUniform(node, 'detail', i)
@@ -640,7 +640,7 @@ export function compileShaderGraph(
         const bgIn  = resolvedInput(id, 'colorBG')
         const bgExpr = bgIn ?? makeVec3Uniform(node, 'colorBG', i)
         const timeIn   = resolvedInput(id, 'time')
-        const timeExpr = timeIn ?? makeFloatUniform(node, 'timeSpeed', i)
+        const timeExpr = timeIn ?? `(uTime * ${makeFloatUniform(node, 'timeSpeed', i)})`
 
         const cVar = `${outVar}_c`
         const vVar = `${outVar}_v`
@@ -934,7 +934,7 @@ export function compileShaderGraph(
         }
         case 'shader/noise': {
           const scaleExpr = vResolve(id, 'scale') ?? `_u${i}_scale`
-          const timeExpr  = vResolve(id, 'time')  ?? `_u${i}_timeSpeed`
+          const timeExpr  = vResolve(id, 'time')  ?? `(uTime * _u${i}_timeSpeed)`
           const seedExpr  = vResolve(id, 'seed')  ?? `_u${i}_seed`
           const detailU   = `_u${i}_detail`
           const noiseType = Number(props.noiseType ?? 0)
@@ -992,7 +992,7 @@ export function compileShaderGraph(
           if (op === 9) {  // Number — constant, no inputs
             const valExpr = node.data.colorMode ? `(_u${i}_value / 255.0)` : `_u${i}_value`
             const line = `float ${v} = ${valExpr};`
-            vBody.push(line); vBodyFunc.push(line); vVar.set(id, v); break
+            vBody.push(line); vBodyFunc.push(line); vBodyUvFunc.push(line); vVar.set(id, v); break
           }
           const aExpr = vResolve(id, 'a') ?? `_u${i}_a`
           let expr: string

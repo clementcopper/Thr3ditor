@@ -1,4 +1,4 @@
-import type { PortType, NodeDefinition } from '../types/node-graph'
+import type { PortType, NodeDefinition, GraphEdge } from '../types/node-graph'
 
 // Port type colors for visual handles
 export const PORT_COLORS: Record<PortType, string> = {
@@ -40,6 +40,38 @@ export const CATEGORY_COLORS: Record<NodeDefinition['category'], string> = {
 // Can source → target connect?
 export function canConnect(sourceType: PortType, targetType: PortType): boolean {
   return sourceType === targetType
+}
+
+/** Input port types that collect several cables (Scene Output mesh/light, Transform mesh). Every other input takes one. */
+const MULTI_CABLE_INPUTS: ReadonlySet<PortType> = new Set<PortType>(['mesh', 'light'])
+
+/** Would a cable source → target close a loop? True for a node onto itself, or when target already feeds source. */
+export function createsCycle(edges: GraphEdge[], source: string, target: string): boolean {
+  if (source === target) return true
+  const seen = new Set<string>()
+  const stack = [target]
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    if (id === source) return true
+    if (seen.has(id)) continue
+    seen.add(id)
+    for (const e of edges) if (e.source === id) stack.push(e.target)
+  }
+  return false
+}
+
+/**
+ * Edge list after plugging in a new cable: a single-cable input drops the cable it had,
+ * a multi-cable input only drops an identical one (same source port → same input).
+ */
+export function connectEdge(edges: GraphEdge[], edge: GraphEdge, targetType: PortType): GraphEdge[] {
+  const many = MULTI_CABLE_INPUTS.has(targetType)
+  const kept = edges.filter((e) => {
+    if (e.target !== edge.target || e.targetHandle !== edge.targetHandle) return true
+    if (!many) return false
+    return e.source !== edge.source || e.sourceHandle !== edge.sourceHandle
+  })
+  return [...kept, edge]
 }
 
 // Check if a port/property is visible given a visibleWhen condition and current data

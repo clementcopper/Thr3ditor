@@ -164,7 +164,13 @@ export function EditorLayout() {
 
   useEffect(() => {
     const compile = (nodes: import('../../types/node-graph').GraphNode[], edges: import('../../types/node-graph').GraphEdge[]) => {
-      setScene(compileGraph(nodes, edges))
+      // A graph that throws (e.g. a loop saved in an old file) keeps the last scene instead of
+      // killing the subscription for every later edit
+      try {
+        setScene(compileGraph(nodes, edges))
+      } catch (err) {
+        console.error('[compile] Graph did not compile — keeping the last scene.', err)
+      }
     }
     const { nodes, edges } = useGraphStore.getState()
     compile(nodes, edges)

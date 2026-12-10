@@ -41,6 +41,8 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `linkedPath: true` on PropertyDef → shows live evaluator value when `path` input port connected.
 - `linkedPath: true` shows real world position (`evaluatePathPosition` result), NOT the Transform offset.
 - Scale on Transform hidden when path port connected (`visibleWhenPortDisconnected: 'path'` on option).
+- Loops are refused in `isValidConnection` (`createsCycle`) — compiler and evaluator recurse without a visited set.
+- One cable per input; only `mesh`/`light` inputs collect many — `connectEdge` in `type-system.ts`.
 
 ## Viewport, Camera & Gizmos
 
@@ -122,6 +124,7 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - Noise CanvasTexture: `wrapS = wrapT = RepeatWrapping` + tile at integer scale to eliminate UV seams.
 - Texture Normal mode: input port named `source` (not `texture`) — avoids collision with output port name.
 - Texture Normal `source` port: always visible + auto-switch to mode=2 in onConnect.
+- Vertex pass: each node line goes into `vBody`, `vBodyFunc` and `vBodyUvFunc` — else PBR: undeclared identifier.
 
 ## Properties Panel & CSS
 

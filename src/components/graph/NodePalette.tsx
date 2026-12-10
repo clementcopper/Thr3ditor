@@ -39,7 +39,6 @@ export function NodePalette({ contextMenu, onClose }: Props) {
   const [search, setSearch] = useState('')
   const [activeFilters, setActiveFilters] = useState<Set<string>>(new Set())
   const addNode = useGraphStore((s) => s.addNode)
-  const addEdge = useGraphStore((s) => s.addEdge)
   const nodes = useGraphStore((s) => s.nodes)
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -114,11 +113,22 @@ export function NodePalette({ contextMenu, onClose }: Props) {
       const geoId = `n${nextId++}`
       const matId = `n${nextId++}`
       const meshId = `n${nextId++}`
-      addNode({ id: geoId, type: 'geometry', position: { x: baseX - 300, y: baseY - 50 }, data: {} })
-      addNode({ id: matId, type: 'material', position: { x: baseX - 300, y: baseY + 80 }, data: {} })
-      addNode({ id: meshId, type: 'object/mesh', position: { x: baseX, y: baseY }, data: {} })
-      addEdge({ id: `e${nextId++}`, source: geoId, sourceHandle: 'geometry', target: meshId, targetHandle: 'geometry' })
-      addEdge({ id: `e${nextId++}`, source: matId, sourceHandle: 'material', target: meshId, targetHandle: 'material' })
+      // Geometry + Material + Mesh and their two cables: one undo step
+      const gs = useGraphStore.getState()
+      gs.snapshot()
+      gs.setGraph(
+        [
+          ...gs.nodes,
+          { id: geoId, type: 'geometry', position: { x: baseX - 300, y: baseY - 50 }, data: {} },
+          { id: matId, type: 'material', position: { x: baseX - 300, y: baseY + 80 }, data: {} },
+          { id: meshId, type: 'object/mesh', position: { x: baseX, y: baseY }, data: {} },
+        ],
+        [
+          ...gs.edges,
+          { id: `e${nextId++}`, source: geoId, sourceHandle: 'geometry', target: meshId, targetHandle: 'geometry' },
+          { id: `e${nextId++}`, source: matId, sourceHandle: 'material', target: meshId, targetHandle: 'material' },
+        ],
+      )
     } else {
       addNode({ id: `n${nextId++}`, type: def.type, position: { x: baseX, y: baseY }, data: {} })
     }

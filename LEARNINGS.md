@@ -21,6 +21,10 @@ General learnings about Daniel and process go into the global `~/.claude/CLAUDE.
 - `snapshot()` in properties: use `() => useGraphStore.getState().snapshot()`, not hook selector (stale ref).
 - SelectControl stores values as strings ('0','1','2') — use `Number(props.X ?? 0)`, never `(props.X as number)`.
 - Color node defaults must be RGBA arrays `[r,g,b,a]` (0–1), never hex — compiler converts via `rgbaToHex6`.
+- Several graph changes in one action: `snapshot()` once, then `setGraph(nodes, edges)` — `addNode`/`addEdge` snapshot each.
+- `updateNodeData` never snapshots — gizmo write-back and any new caller call `snapshot()` first.
+- Opening a project: `setGraph` + `resetHistory()` + clear selection, or Cmd+Z returns to the old project.
+- Continuous controls (text area, ramp stop) use `handleChange(…, 'burst')`: one undo step per 500 ms burst.
 
 ## Graph & Nodes (ReactFlow)
 

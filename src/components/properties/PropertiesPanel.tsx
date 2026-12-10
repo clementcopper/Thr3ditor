@@ -15,6 +15,15 @@ import { ColorRampControl } from './controls/ColorRampControl'
 import { expandGLTFToNodes } from '../../graph-engine/gltf-expand'
 import type { PropertyDef, ColorRampStop } from '../../types/properties'
 
+/** Changes to one property closer together than this are one undo step (typing, dragging a ramp stop). */
+const BURST_IDLE_MS = 500
+let lastBurst = { key: '', at: 0 }
+function snapshotBurst(key: string) {
+  const now = performance.now()
+  if (lastBurst.key !== key || now - lastBurst.at > BURST_IDLE_MS) useGraphStore.getState().snapshot()
+  lastBurst = { key, at: now }
+}
+
 function NodeRefControl({
   prop,
   value,
@@ -90,8 +99,9 @@ export function PropertiesPanel() {
     return val !== undefined ? val : prop.default
   }
 
-  const handleChange = (uniform: string, value: unknown, withSnapshot = false) => {
-    if (withSnapshot) snapshot()
+  const handleChange = (uniform: string, value: unknown, withSnapshot: boolean | 'burst' = false) => {
+    if (withSnapshot === 'burst') snapshotBurst(`${node.id}:${uniform}`)
+    else if (withSnapshot) snapshot()
     updateNodeData(node.id, { [uniform]: value })
   }
 
@@ -120,20 +130,24 @@ export function PropertiesPanel() {
             <button
               disabled={isExpanding}
               onClick={async () => {
-                if (!window.confirm('Expand to Graph replaces this node with individual mesh/material/texture nodes. This cannot be undone. Continue?')) return
+                if (!window.confirm('Expand to Graph replaces this node with individual mesh/material/texture nodes. Continue?')) return
                 setIsExpanding(true)
                 setExpandError(null)
                 try {
+                  const result = await expandGLTFToNodes(node, useGraphStore.getState().nodes)
+                  // Read the graph again after loading: edits made meanwhile must survive. One undo step.
                   const gs = useGraphStore.getState()
-                  const result = await expandGLTFToNodes(node, gs.nodes)
-                  gs.setNodes([
-                    ...gs.nodes.filter((n) => n.id !== result.nodeToRemove),
-                    ...result.nodesToAdd,
-                  ])
-                  gs.setEdges([
-                    ...gs.edges.filter((e) => e.source !== result.nodeToRemove && e.target !== result.nodeToRemove),
-                    ...result.edgesToAdd,
-                  ])
+                  gs.snapshot()
+                  gs.setGraph(
+                    [
+                      ...gs.nodes.filter((n) => n.id !== result.nodeToRemove),
+                      ...result.nodesToAdd,
+                    ],
+                    [
+                      ...gs.edges.filter((e) => e.source !== result.nodeToRemove && e.target !== result.nodeToRemove),
+                      ...result.edgesToAdd,
+                    ],
+                  )
                 } catch (err) {
                   setExpandError(err instanceof Error ? err.message : 'Expand failed')
                 } finally {
@@ -339,7 +353,7 @@ export function PropertiesPanel() {
                         key={prop.uniform}
                         param={prop}
                         value={(getValue(prop) as string) ?? ''}
-                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                        onChange={(v) => handleChange(prop.uniform, v, 'burst')}
                       />
                     )
                   case 'colorramp':
@@ -348,7 +362,7 @@ export function PropertiesPanel() {
                         key={prop.uniform}
                         param={prop}
                         value={(getValue(prop) as ColorRampStop[]) ?? []}
-                        onChange={(v) => handleChange(prop.uniform, v, true)}
+                        onChange={(v) => handleChange(prop.uniform, v, 'burst')}
                       />
                     )
                   default:

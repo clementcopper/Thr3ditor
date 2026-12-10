@@ -1154,6 +1154,8 @@ function MeshObject({
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
       // Update existing transform node
       if (gizmoMode === 'translate') {
@@ -1181,15 +1183,19 @@ function MeshObject({
       const meshGraphNode = gs.nodes.find((n) => n.id === mesh.id)
       const newId = `transform-${Date.now()}`
 
-      gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (meshGraphNode?.position.x ?? 0) + 220, y: meshGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' })
-      gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle })
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (meshGraphNode?.position.x ?? 0) + 220, y: meshGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' },
+          { id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle },
+        ],
+      )
     }
 
     // Wait 2 frames for the compiler to re-run before re-enabling position sync
@@ -1535,7 +1541,8 @@ function LightObject({
     if (controls) (controls as unknown as { enabled: boolean }).enabled = true
     if (!groupRef.current) return
     const p = groupRef.current.position
-    // Update graph store (triggers recompile for persistence)
+    // Update graph store (triggers recompile for persistence) — one undo step per drag
+    useGraphStore.getState().snapshot()
     updateNodeData(light.id, { positionX: p.x, positionY: p.y, positionZ: p.z })
     // Also update scene store directly to avoid snap-back before compiler runs
     const scene = useSceneStore.getState().scene
@@ -1667,6 +1674,8 @@ function CameraIcon({ camera }: { camera: CompiledCamera }) {
     const gs = useGraphStore.getState()
     const scene = useSceneStore.getState().scene
 
+    // One undo step per gizmo drag
+    gs.snapshot()
     if (gizmoMode === 'translate') {
       gs.updateNodeData(camera.nodeId, { positionX: p.x, positionY: p.y, positionZ: p.z })
       if (scene.camera) {
@@ -2414,6 +2423,8 @@ function GltfObject({
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
       if (gizmoMode === 'translate') {
         gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
@@ -2438,15 +2449,19 @@ function GltfObject({
       const gltfGraphNode = gs.nodes.find((n) => n.id === gltf.id)
       const newId = `transform-${Date.now()}`
 
-      gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (gltfGraphNode?.position.x ?? 0) + 220, y: gltfGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' })
-      gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle })
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (gltfGraphNode?.position.x ?? 0) + 220, y: gltfGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'mesh', target: newId, targetHandle: 'mesh' },
+          { id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'mesh', target: outEdge.target, targetHandle: outEdge.targetHandle },
+        ],
+      )
     }
 
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -2542,6 +2557,8 @@ function PathObject({ path }: { path: CompiledPath }) {
       .map((id) => gs.nodes.find((n) => n.id === id))
       .find((n) => n?.type === 'transform' && ((n.data.mode as number) ?? 0) === modeIndex)
 
+    // One undo step per gizmo drag (existing Transform updated, or a new one wired in)
+    gs.snapshot()
     if (transformNode) {
       if (gizmoMode === 'translate') {
         gs.updateNodeData(transformNode.id, { tx: pos.x, ty: pos.y, tz: pos.z })
@@ -2564,17 +2581,19 @@ function PathObject({ path }: { path: CompiledPath }) {
       const pathGraphNode = gs.nodes.find((n) => n.id === path.id)
       const newId = `transform-${Date.now()}`
 
-      if (outEdge) gs.removeEdge(outEdge.id)
-      gs.addNode({
-        id: newId,
-        type: 'transform',
-        position: { x: (pathGraphNode?.position.x ?? 0) + 220, y: pathGraphNode?.position.y ?? 0 },
-        data: { ...baseData, ...modeData },
-      })
-      gs.addEdge({ id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'path', target: newId, targetHandle: 'path' })
-      if (outEdge) {
-        gs.addEdge({ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'path', target: outEdge.target, targetHandle: outEdge.targetHandle })
-      }
+      gs.setGraph(
+        [...gs.nodes, {
+          id: newId,
+          type: 'transform',
+          position: { x: (pathGraphNode?.position.x ?? 0) + 220, y: pathGraphNode?.position.y ?? 0 },
+          data: { ...baseData, ...modeData },
+        }],
+        [
+          ...gs.edges.filter((e) => e.id !== outEdge?.id),
+          { id: `e-${lastId}-${newId}`, source: lastId, sourceHandle: 'path', target: newId, targetHandle: 'path' },
+          ...(outEdge ? [{ id: `e-${newId}-${outEdge.target}`, source: newId, sourceHandle: 'path', target: outEdge.target, targetHandle: outEdge.targetHandle }] : []),
+        ],
+      )
     }
 
     requestAnimationFrame(() => requestAnimationFrame(() => { isDragging.current = false }))

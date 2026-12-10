@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { ArrowCounterClockwise, ArrowClockwise, FolderOpen, FloppyDisk } from '@phosphor-icons/react'
 import { useGraphStore } from '../../store/graph-store'
+import { useEditorStore } from '../../store/editor-store'
 import { saveProject, loadProjectFromFile } from '../../utils/project'
 
 export function EditorToolbar() {
   const nodes = useGraphStore((s) => s.nodes)
   const edges = useGraphStore((s) => s.edges)
-  const setNodes = useGraphStore((s) => s.setNodes)
-  const setEdges = useGraphStore((s) => s.setEdges)
+  const [openError, setOpenError] = useState<string | null>(null)
 
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
@@ -24,10 +24,15 @@ export function EditorToolbar() {
   const handleOpen = async () => {
     try {
       const data = await loadProjectFromFile()
-      setNodes(data.nodes)
-      setEdges(data.edges)
+      if (!data) return // dialog cancelled
+      // A new project starts clean: its own graph in one update, no undo steps or selection from the old one
+      const gs = useGraphStore.getState()
+      gs.setGraph(data.nodes, data.edges)
+      gs.resetHistory()
+      useEditorStore.getState().setSelectedNode(null)
+      setOpenError(null)
     } catch {
-      // user cancelled or invalid file — silent
+      setOpenError('Could not open file — not a Thr3ditor project.')
     }
   }
 
@@ -66,6 +71,8 @@ export function EditorToolbar() {
       >
         <ArrowClockwise size={14} />
       </button>
+
+      {openError && <span className="ml-2 text-[10px] text-red-400">{openError}</span>}
 
       <span className="ml-auto text-sm font-semibold text-text-accent tracking-wide">Thr3ditor</span>
     </div>

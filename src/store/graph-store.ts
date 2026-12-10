@@ -6,6 +6,9 @@ const _history: Array<{ nodes: GraphNode[]; edges: GraphEdge[] }> = []
 const _future:  Array<{ nodes: GraphNode[]; edges: GraphEdge[] }> = []
 const MAX_HISTORY = 50
 
+function isSameState(step: { nodes: GraphNode[]; edges: GraphEdge[] } | undefined, nodes: GraphNode[], edges: GraphEdge[]) {
+  return step !== undefined && step.nodes === nodes && step.edges === edges
+}
 
 interface GraphState {
   nodes: GraphNode[]
@@ -26,9 +29,13 @@ interface GraphState {
   // Bulk
   setNodes: (nodes: GraphNode[]) => void
   setEdges: (edges: GraphEdge[]) => void
+  /** Nodes and edges in one update (one recompile, never new nodes with old edges). No snapshot. */
+  setGraph: (nodes: GraphNode[], edges: GraphEdge[]) => void
 
   // History
   snapshot: () => void
+  /** Forget all undo/redo steps — a freshly opened project starts with an empty history. */
+  resetHistory: () => void
   undo: () => void
   redo: () => void
 }
@@ -41,15 +48,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   snapshot: () => {
     const { nodes, edges } = get()
-    _history.push({ nodes, edges })
-    if (_history.length > MAX_HISTORY) _history.shift()
+    // An interaction that changed nothing (a click on a slider) must not add a second identical step
+    if (!isSameState(_history[_history.length - 1], nodes, edges)) {
+      _history.push({ nodes, edges })
+      if (_history.length > MAX_HISTORY) _history.shift()
+    }
     _future.length = 0
     set({ canUndo: true, canRedo: false })
   },
 
+  resetHistory: () => {
+    _history.length = 0
+    _future.length = 0
+    set({ canUndo: false, canRedo: false })
+  },
+
   undo: () => {
-    if (_history.length === 0) return
     const { nodes, edges } = get()
+    // Drop steps equal to what is on screen, so one undo always changes something
+    while (isSameState(_history[_history.length - 1], nodes, edges)) _history.pop()
+    if (_history.length === 0) { set({ canUndo: false }); return }
     _future.push({ nodes, edges })
     const prev = _history.pop()!
     set({ nodes: prev.nodes, edges: prev.edges, canUndo: _history.length > 0, canRedo: true })
@@ -100,4 +118,5 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   setNodes: (nodes) => set({ nodes }),
   setEdges: (edges) => set({ edges }),
+  setGraph: (nodes, edges) => set({ nodes, edges }),
 }))

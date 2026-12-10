@@ -154,20 +154,29 @@ export function NodeEditor() {
 
   const snapshot = useGraphStore((s) => s.snapshot)
 
+  // Deleting a node removes its cables and then the node in the same tick: one undo step for both
+  const removalSnapshotTaken = useRef(false)
+  const snapshotRemoval = useCallback(() => {
+    if (removalSnapshotTaken.current) return
+    removalSnapshotTaken.current = true
+    snapshot()
+    setTimeout(() => { removalSnapshotTaken.current = false }, 0)
+  }, [snapshot])
+
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (changes.some((c) => c.type === 'remove')) snapshot()
+      if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
       const updated = applyNodeChanges(changes, nodes as any) as any
       setNodes(updated)
     },
-    [nodes, setNodes, snapshot],
+    [nodes, setNodes, snapshotRemoval],
   )
 
   const COLOR_RGB_HANDLES = new Set(['r', 'g', 'b'])
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      if (changes.some((c) => c.type === 'remove')) snapshot()
+      if (changes.some((c) => c.type === 'remove')) snapshotRemoval()
       // When a Math→Color.r/g/b edge is removed, clear colorMode if no other Color connections remain
       for (const c of changes) {
         if (c.type !== 'remove') continue
@@ -191,7 +200,7 @@ export function NodeEditor() {
       const updated = applyEdgeChanges(changes, edges as any) as any
       setEdges(updated)
     },
-    [edges, nodes, setEdges, snapshot, updateNodeData],
+    [edges, nodes, setEdges, snapshotRemoval, updateNodeData],
   )
 
   const isValidConnection = useCallback(
